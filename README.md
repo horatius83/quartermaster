@@ -3,7 +3,7 @@
 A small web app for running a tabletop RPG's economy. The DM keeps every player's pack and purse, opens shops with their own stock, and approves what players put in their carts.
 
 - **DM:** run several campaigns side by side, each with its own party, stores and history; party dashboard, edit any character's inventory and coin, manage stores, who can shop in them, what each player pays there and which wares each player sees, keep an item catalog per system, approve or decline carts, accept, counter or reject players' offers to sell, answer players' requests, let a campaign's party share one purse and stash, and review the history of every pack and purse.
-- **Players:** browse the shops the DM has opened to them, fill a cart, send it for approval, offer things from their pack for sale, write requests and comments to the DM, share items through the party stash, and see their own pack and its history.
+- **Players:** browse the shops the DM has opened to them, fill a cart, ask the party to chip in for what they can't afford alone, send it for approval, offer things from their pack for sale, write requests and comments to the DM, share items through the party stash, and see their own pack and its history.
 - **Admin:** load each system's SRD gear and magic items into its catalog from the dashboard, add and delete DMs and other logins, and read the account log of every login added or deleted.
 
 Plain PHP (8.1+) and MySQL/MariaDB. No framework and no Composer, so it runs on shared hosting such as Hostinger. [htmx](https://htmx.org) handles the in-page updates (quantity steppers, filters, cart, approvals). htmx and the fonts are served from `public/assets`, so pages load nothing from other sites. Their licences are alongside them, and they need to stay deployed with them.
@@ -14,8 +14,8 @@ Everything is stored in copper pieces (1 gp = 10 sp = 100 cp) and shown as gp/sp
 
 Coin only changes hands when the DM approves a cart. Approving a cart:
 
-1. checks that the purse (the party purse, if the campaign shares one) and the store's stock cover the cart,
-2. takes the coin,
+1. checks that the purse (the party purse, if the campaign shares one) and the store's stock cover the cart, and for a cart pooled with the party, that each pledger's purse covers their pledge,
+2. takes the coin (from each pledger, then the rest from the buyer, for a pooled cart),
 3. lowers the stock (a blank stock count means unlimited),
 4. stacks the items into the character's pack, with the notes their shelf line had.
 
@@ -55,6 +55,16 @@ A campaign can have its party share one purse and one stash of loot. The DM turn
 - **Turning it off** splits the party purse evenly between the party; coppers that don't divide go one each to the first characters in name order. Whatever is left in the stash stays there, out of the players' sight, for the DM to hand out from the *Party stash* page. The purse can't be turned off with coin in it and nobody to share it with.
 
 Every movement is written to the pack history: coin pooled or split, items put in or taken out (one entry on each side, like a move between characters), and the stash's purchases and sales, which say whose cart or offer they were. The DM's *Pack history* has a *Party purse* pill for the purse and stash alone, and players see the party's entries, marked *Party*, among their own.
+
+## Pooling coin for a purchase
+
+In a campaign whose characters keep purses of their own, a player who can't afford a cart alone can ask the rest of the party to chip in. *Pool resources* under their cart asks everyone else in the party. While it asks, the player can't change the cart; *Stop asking the party* calls the pledges off and lets it change again. The DM's changes to the shelf still reach it, as they reach any open cart.
+
+- **Asking.** Everyone else sees the ask at the top of *My pack*, with a badge on the link until they answer: who's buying, where, what, and for how much. Each pledges an amount or says *Not this time*, and can change their pledge or take it back until the cart goes to the DM. The pledge field starts at an equal share: the total split between the buyer and everyone who hasn't said no, rounded up to the copper, so it grows as people drop out. A pledge can't be more than its pledger holds, nor more than the cart still needs from the party.
+- **Sending.** The buyer's cart lists each answer, the equal share, what the party has pledged and what's left for the buyer to pay, and picks up new answers every few seconds (not while the buyer is typing a note). *Send to DM for approval* works once the pledges and the buyer's purse cover the cart, and each pledger still holds what they pledged. Once it's sent, the ask leaves the others' packs. Withdrawing it from the DM brings it back to the party, pledges and all.
+- **Approving.** Nobody's coin moves until the DM approves. *Cart review* shows what each pledger and the buyer would pay, and whether each purse covers it. Approving takes each pledge from its pledger and the rest from the buyer, in one transaction, and is refused if anyone's purse is short. If the DM cuts the cart so the pledges come to more than it costs, each pledger pays the total in proportion to their pledge (the odd coppers go one each to the first in name order) and the buyer pays nothing. A cart whose pledges changed since the DM's page showed it is refused, like one whose lines changed. The pack history records each pledger's part as *Chipped in for Wren Holloway's cart at The Rusty Anvil*, and the buyer's as paid "with 50 gp from the party".
+
+A party that shares one purse doesn't need any of this: its carts are paid from the party purse, so there's no *Pool resources*, and starting to share calls off any pools under way.
 
 ## Requests to the DM
 
@@ -123,8 +133,9 @@ Older databases are brought up to date automatically on the first request after 
 - **011, party purse:** lets a campaign share one purse and a stash of items between its party, and adds the stash's table. Every campaign starts with purses of their own, as before.
 - **012, haggled prices:** lets the DM change a cart line's price for that cart alone, keeping the shelf price beside it. Existing carts keep their prices, with nothing marked as haggled.
 - **013, store bias:** lets a store charge each character their own share of its prices, and show a shelf line to only some characters. Everything starts at 100% and seen by everyone, as before. It also fixes *Who can shop here* with nobody ticked, which used to leave a store open to everyone; stores with some players ticked keep their list.
+- **014, pooled purchases:** lets a player ask their party to chip in for a cart, and adds the table for their pledges. Existing carts are paid for by their own player, as before.
 
-If your database user can't change tables, import the missing files yourself through phpMyAdmin, in order. Import 002, 003, 004, 006, 007, 009, 011, 012 and 013 only once each: unlike 001, 005, 008 and 010, a second import stops at the first column that already exists. (When the app runs it, it skips the changes that are already there.)
+If your database user can't change tables, import the missing files yourself through phpMyAdmin, in order. Import 002, 003, 004, 006, 007, 009, 011, 012, 013 and 014 only once each: unlike 001, 005, 008 and 010, a second import stops at the first column that already exists. (When the app runs it, it skips the changes that are already there.)
 
 Before this version, saving a shelf line or catalog row priced at 1,000 gp or more could store it with its thousands dropped ("1,500 gp" saved as 500 gp), because the price field shows commas and they weren't read. Prices are read correctly now, but ones saved wrong before stay wrong. `php scripts/check-grouped-prices.php` lists shelf lines and SRD catalog items whose price is exactly what that would have left, and changes nothing; fix any it finds on the *Stores* or *Catalog* page.
 
@@ -156,7 +167,7 @@ Open http://localhost:8000. The demo logins are `admin` / `quartermaster`, `dm` 
 
 ## End-to-end tests
 
-[Playwright](https://playwright.dev) drives the app in Chromium and Firefox to catch regressions: signing in and who can see what, the DM's pack editing, buying through a cart, selling from a pack, requests to the DM, pack history, and keeping campaigns apart. Node is only needed for the tests; the app itself doesn't use it.
+[Playwright](https://playwright.dev) drives the app in Chromium and Firefox to catch regressions: signing in and who can see what, the DM's pack editing, buying through a cart, selling from a pack, requests to the DM, pooling coin with the party, pack history, and keeping campaigns apart. Node is only needed for the tests; the app itself doesn't use it.
 
 ```bash
 npm install
@@ -168,7 +179,7 @@ npm test
 
 The tests start PHP's built-in server on port 8099 (`QM_E2E_PORT` moves it) with `tests/e2e/config.php` (picked via the `QM_CONFIG` environment variable), which uses its own SQLite files in `/dev/shm` (memory-backed storage, so writes don't wait on the disk), or in the system temp folder where there's no `/dev/shm`. Your `app/config.php` and database are never touched. The demo seed is built once per run, and every test starts from a fresh copy of it, made by the test server's `/__test/reset` route (`tests/e2e/router.php`). Four workers run tests side by side (`QM_E2E_WORKERS` changes how many), each with a database of its own (`tests/e2e/test-db.php`), named by the server's port as well, so runs on different ports never share files. Requests that don't name their worker's database are refused rather than given another's. The test config hashes passwords at bcrypt's lowest cost, since PHP's default takes about 0.2 s per hash. Outside CI, a server already listening on the port is reused; if it is one left over from an older checkout, without the test routes, the run stops straight away and says so.
 
-Those tests all use SQLite. `npm run test:mysql` checks the item tags, rulesets, sales, stock notes, requests, party purse, haggled prices and store bias upgrades, the tags table, repricing and hiding wares in open and withdrawn carts, the most a biased price can come to, settling a sale, moving stacks through the party stash, the longest request, re-filing SRD items an earlier version misfiled, and the SRD data against throwaway MySQL and MariaDB containers (`tests/mysql/`), and needs only Docker.
+Those tests all use SQLite. `npm run test:mysql` checks the item tags, rulesets, sales, stock notes, requests, party purse, haggled prices, store bias and pooled purchases upgrades, the tags table, repricing and hiding wares in open and withdrawn carts, the most a biased price can come to, settling a sale, moving stacks through the party stash, pooled carts' pledges, the longest request, re-filing SRD items an earlier version misfiled, and the SRD data against throwaway MySQL and MariaDB containers (`tests/mysql/`), and needs only Docker.
 
 PHP is found in this order: the `PHP` environment variable (the path to `php`), `php` on your PATH, then, on Windows, `wsl php`, so PHP installed inside WSL works with Node on Windows. With WSL's default networking, Windows reaches that server through a relay, and the odd browser request can fail with `net::ERR_ADDRESS_IN_USE`. Setting `networkingMode=mirrored` under `[wsl2]` in `%USERPROFILE%\.wslconfig`, then running `wsl --shutdown`, removes the relay. `npm run test:ui` opens Playwright's interactive runner, and `npm run test:report` shows the last HTML report.
 
@@ -203,7 +214,8 @@ Every page is rendered on the server. `<body hx-boost="true">` turns ordinary li
 | Inline notes, price and stock edits | `POST` on `change` | that row |
 | Who sees a shelf line | `POST /dm/stock/{id}/viewers` on `change` | that row, its *Seen by* left open for the next tick |
 | Inline catalog edits | `POST /dm/catalog/{id}` on `change` | that row, or the whole table if the edit takes it out of the filters; the tag filter fetches itself again if the tags in use changed |
-| Add to cart, ± in cart, submit, withdraw | `POST /shop/…` | the cart panel |
+| Add to cart, ± in cart, submit, withdraw, pool resources, stop asking | `POST /shop/…` | the cart panel |
+| A cart asking the party checks for answers | `GET /shop/{id}` every 10 s, while the buyer isn't in the cart panel | the cart panel |
 | Pack history “Show older” | `GET /dm/history?before=…`, `GET /history?before=…` | replaces the button row with the next 50 entries |
 | Approve / decline / adjust cart | `POST /dm/carts/…` | that cart card, plus the sidebar badge |
 | Accept / counter / reject an offer to sell | `POST /dm/sales/…` | that offer's card, plus the sidebar badge |
@@ -221,7 +233,7 @@ Messages are sent as an `HX-Trigger: {"qm-toast": …}` header and shown by `pub
 - Every POST is CSRF-checked.
 - All SQL uses prepared statements.
 - All output is escaped with `e()`.
-- Players can only see their own pack, history, carts, offers to sell and requests, their own campaign's party purse and stash while it shares one, and only the stores the DM has opened to them and the shelf lines shown to them, at their own prices.
+- Players can only see their own pack, history, carts, offers to sell and requests, their own campaign's party purse and stash while it shares one, the carts their party asks them to chip in for (who's buying, where, what and for how much), and only the stores the DM has opened to them and the shelf lines shown to them, at their own prices.
 
 ## License
 

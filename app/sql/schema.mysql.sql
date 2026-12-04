@@ -178,6 +178,8 @@ CREATE TABLE carts (
   decided_at   DATETIME NULL,
   -- The share of the store's prices the character paid when they sent it (see store_prices).
   price_pct    INT NOT NULL DEFAULT 100,
+  -- When the character asked their party to chip in for it (see cart_pledges), or NULL for a cart they pay for alone.
+  pool_started_at DATETIME NULL,
   KEY ix_carts_status (status),
   KEY ix_carts_character_store (character_id, store_id),
   CONSTRAINT fk_carts_character FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE,
@@ -196,6 +198,22 @@ CREATE TABLE cart_items (
   UNIQUE KEY uq_cart_item_notes (cart_id, item_id, notes),
   CONSTRAINT fk_cart_items_cart FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE CASCADE,
   CONSTRAINT fk_cart_items_item FOREIGN KEY (item_id) REFERENCES items(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- What each other character in the party said when a cart's character asked them to chip in for it (carts.pool_started_at).
+-- asked waits on them; pledged promises amount_cp, which only leaves their purse when the DM approves the cart, and only
+-- while it's open (the cart's character, pooling) or submitted. Their campaign's characters keep purses of their own.
+CREATE TABLE cart_pledges (
+  cart_id      INT UNSIGNED NOT NULL,
+  character_id INT UNSIGNED NOT NULL,
+  status       ENUM('asked','pledged','declined') NOT NULL DEFAULT 'asked',
+  amount_cp    INT NOT NULL DEFAULT 0,
+  asked_at     DATETIME NOT NULL,
+  answered_at  DATETIME NULL,
+  PRIMARY KEY (cart_id, character_id),
+  KEY ix_cart_pledges_character (character_id, status),
+  CONSTRAINT fk_cart_pledges_cart FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE CASCADE,
+  CONSTRAINT fk_cart_pledges_character FOREIGN KEY (character_id) REFERENCES characters(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- A player's offer to sell a stack from their pack (character + item + notes, as add_to_inventory stacks them).

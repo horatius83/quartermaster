@@ -54,6 +54,9 @@ function shop(int $storeId): void
 {
     $char = require_player();
     $store = player_store($char, $storeId);
+    if (htmx_target() === 'cart') {
+        cart_panel($char, $store); // A pooling cart checks for its party's answers, before the shelf is gathered for nothing.
+    }
     $cat = get_str('cat', 30);
     $tags = filter_tags($_GET);
 
@@ -107,6 +110,9 @@ function shop_add(int $storeId): void
             if ($cart['status'] === 'submitted') {
                 throw new RuntimeException('Your cart is with the DM. Withdraw it to make changes.');
             }
+            if (pool_locks_cart($cart)) {
+                throw new RuntimeException(POOL_LOCKED);
+            }
             $label = named_with_notes($stock['name'], $stock['notes']);
             $line = q_one('SELECT * FROM cart_items WHERE cart_id = ? AND item_id = ? AND notes = ?', [$cart['id'], $stock['item_id'], $stock['notes']]);
             $newQty = ($line ? (int)$line['quantity'] : 0) + 1;
@@ -137,7 +143,7 @@ function shop_line_qty(int $lineId): void
 {
     $char = require_player();
     $line = q_one(
-        'SELECT ci.*, c.character_id, c.store_id, c.status FROM cart_items ci JOIN carts c ON c.id = ci.cart_id WHERE ci.id = ?',
+        'SELECT ci.*, c.character_id, c.store_id, c.status, c.pool_started_at FROM cart_items ci JOIN carts c ON c.id = ci.cart_id WHERE ci.id = ?',
         [$lineId]
     );
     if (!$line || (int)$line['character_id'] !== (int)$char['id']) {
@@ -146,6 +152,9 @@ function shop_line_qty(int $lineId): void
     $store = player_store($char, (int)$line['store_id']);
     if ($line['status'] !== 'open') {
         htmx_fail('Your cart is with the DM. Withdraw it to make changes.');
+    }
+    if (pool_locks_cart($line)) {
+        htmx_fail(POOL_LOCKED);
     }
     $newQty = (int)$line['quantity'] + (post_int('delta') >= 0 ? 1 : -1);
     if ($newQty <= 0) {
@@ -176,14 +185,134 @@ function shop_submit(int $storeId): void
     if (!$cart || $cart['status'] !== 'open' || !cart_detail((int)$cart['id'])['lines']) {
         htmx_fail('Add something to your cart first.');
     }
-    // With the share of the prices the character pays here, which its lines are at, for the DM to see.
-    q(
-        "UPDATE carts SET status = 'submitted', player_note = ?, submitted_at = ?,
-                price_pct = COALESCE((SELECT p.price_pct FROM store_prices p WHERE p.store_id = ? AND p.character_id = ?), 100)
-          WHERE id = ?",
-        [post_str('player_note', 500), now(), $storeId, $char['id'], $cart['id']]
-    );
-    toast('Sent to your DM. Coin is only spent once they approve.');
+    $cartId = (int)$cart['id'];
+    try {
+        // With the cart locked, so no pledge changes between the check and the send.
+        $pooled = transaction(function () use ($cartId, $char, $storeId) {
+            $locked = q_one('SELECT * FROM carts WHERE id = ?' . for_update(), [$cartId]);
+            if (!$locked || $locked['status'] !== 'open') {
+                throw new RuntimeException('Your cart is already with the DM.');
+            }
+            $cart = cart_detail($cartId);
+            if ($cart['pooled']) {
+                pool_check_covered($cart, (int)q_val('SELECT coin_cp FROM characters WHERE id = ?', [$char['id']]));
+            }
+            // With the share of the prices the character pays here, which its lines are at, for the DM to see.
+            q(
+                "UPDATE carts SET status = 'submitted', player_note = ?, submitted_at = ?,
+                        price_pct = COALESCE((SELECT p.price_pct FROM store_prices p WHERE p.store_id = ? AND p.character_id = ?), 100)
+                  WHERE id = ?",
+                [post_str('player_note', 500), now(), $storeId, $char['id'], $cartId]
+            );
+            return $cart['pooled'];
+        });
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (RuntimeException $e) {
+        htmx_fail($e->getMessage());
+    }
+    toast($pooled
+        ? 'Sent to your DM. Nobody’s coin is spent until they approve, and then your party pays what they pledged.'
+        : 'Sent to your DM. Coin is only spent once they approve.');
+    cart_panel($char, $store);
+}
+
+/** Refused when a cart is changed while it asks the party to chip in. */
+const POOL_LOCKED = 'You’re asking your party to chip in for this cart. Stop asking to change it.';
+
+/** Whether a cart row ('pool_started_at') asks the party to chip in, so can't change. Never in a party sharing one purse. */
+function pool_locks_cart(array $cart): bool
+{
+    return $cart['pool_started_at'] !== null && !shares_purse();
+}
+
+/**
+ * Refuse a pooled cart (cart_detail()) that its pledges and its character's $coin don't cover, or that counts on a
+ * pledge its pledger can no longer pay.
+ */
+function pool_check_covered(array $cart, int $coin): void
+{
+    foreach ($cart['pledges'] as $p) {
+        $pays = $cart['payments'][(int)$p['character_id']] ?? 0;
+        if ($pays > (int)$p['coin_cp']) {
+            throw new RuntimeException("{$p['character_name']} pledged " . coins($pays) . ' but has only ' . coins((int)$p['coin_cp']) . ' now.');
+        }
+    }
+    if ($cart['own_cp'] > $coin) {
+        throw new RuntimeException('With what your party has pledged, you’re still ' . coins($cart['own_cp'] - $coin) . ' short.');
+    }
+}
+
+/** Ask everyone else in the party to chip in for the open cart at a store. Nobody's coin moves until the DM approves. */
+function shop_pool(int $storeId): void
+{
+    $char = require_player();
+    $store = player_store($char, $storeId);
+    if (shares_purse()) {
+        htmx_fail('Your party shares one purse, which pays for your cart.');
+    }
+    $cart = active_cart((int)$char['id'], $storeId);
+    if ($cart && $cart['status'] === 'submitted') {
+        htmx_fail('Your cart is with the DM. Withdraw it to make changes.');
+    }
+    if (!$cart || !cart_detail((int)$cart['id'])['lines']) {
+        htmx_fail('Add something to your cart first.');
+    }
+    $cartId = (int)$cart['id'];
+    try {
+        $asked = transaction(function () use ($cartId, $char) {
+            // The campaign first, as approving a cart and starting to share a purse lock it, so the purse can't start
+            // being shared between this check and the asking.
+            if (shares_purse(lock_campaign((int)$char['campaign_id']))) {
+                throw new RuntimeException('Your party shares one purse, which pays for your cart.');
+            }
+            $locked = q_one('SELECT * FROM carts WHERE id = ?' . for_update(), [$cartId]);
+            if (!$locked || $locked['status'] !== 'open') {
+                throw new RuntimeException('Your cart is already with the DM.');
+            }
+            if ($locked['pool_started_at'] !== null) {
+                throw new RuntimeException('You’re already asking your party to chip in.');
+            }
+            $others = q_all('SELECT id FROM characters WHERE campaign_id = ? AND id <> ?', [$char['campaign_id'], $char['id']]);
+            if (!$others) {
+                throw new RuntimeException('There’s nobody else in your party to ask.');
+            }
+            $now = now();
+            q('UPDATE carts SET pool_started_at = ? WHERE id = ?', [$now, $cartId]);
+            foreach ($others as $o) {
+                q("INSERT INTO cart_pledges (cart_id, character_id, status, amount_cp, asked_at) VALUES (?, ?, 'asked', 0, ?)", [$cartId, $o['id'], $now]);
+            }
+            return count($others);
+        });
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (RuntimeException $e) {
+        htmx_fail($e->getMessage());
+    }
+    toast($asked === 1
+        ? 'Asked the rest of your party to chip in. They’ll see it in their pack.'
+        : "Asked the {$asked} others in your party to chip in. They’ll see it in their packs.");
+    cart_panel($char, $store);
+}
+
+/** Stop asking the party to chip in, dropping their pledges, so the cart can change again. */
+function shop_unpool(int $storeId): void
+{
+    $char = require_player();
+    $store = player_store($char, $storeId);
+    $cart = active_cart((int)$char['id'], $storeId);
+    $cartId = (int)($cart['id'] ?? 0);
+    $stopped = transaction(function () use ($cartId) {
+        if (!q("UPDATE carts SET pool_started_at = NULL WHERE id = ? AND status = 'open' AND pool_started_at IS NOT NULL", [$cartId])->rowCount()) {
+            return false;
+        }
+        q('DELETE FROM cart_pledges WHERE cart_id = ?', [$cartId]);
+        return true;
+    });
+    if (!$stopped) {
+        htmx_fail($cart && $cart['status'] === 'submitted' ? 'Your cart is with the DM. Withdraw it first.' : 'You aren’t asking your party for anything.');
+    }
+    toast('Stopped asking your party. Their pledges are off, and you can change your cart again.');
     cart_panel($char, $store);
 }
 
@@ -213,7 +342,9 @@ function shop_withdraw(int $storeId): void
     if ($gone === null) {
         htmx_fail('There is nothing waiting on the DM.');
     }
-    toast('Cart withdrawn. You can change it now.'
+    toast(($cart['pool_started_at'] !== null
+            ? 'Cart withdrawn. It’s back with your party, who can change their pledges. Stop asking them to change the cart.'
+            : 'Cart withdrawn. You can change it now.')
         . ($gone ? ' ' . ($gone === 1 ? 'One thing in it is no longer for sale, so it was' : "{$gone} things in it are no longer for sale, so they were") . ' taken out.' : '')
         . ($repriced ? ' Its prices have changed since you sent it.' : ''));
     cart_panel($char, $store);
@@ -245,7 +376,90 @@ function player_pack(): void
         'shared'  => shares_purse(),
         'coin'    => spendable_cp($char),
         'stash'   => shares_purse() ? party_stash_rows() : [],
+        'asks'    => shares_purse() ? [] : pool_asks((int)$char['id']),
     ], 'My pack');
+}
+
+/**
+ * Lock a cart asking this character to chip in, inside a transaction, and return it (cart_detail()) with their own
+ * pledge ('mine'). Throws RuntimeException, with a message to show, once it's no longer asking them.
+ */
+function locked_pool_ask(array $char, int $cartId): array
+{
+    $locked = q_one('SELECT status, pool_started_at FROM carts WHERE id = ?' . for_update(), [$cartId]);
+    $cart = $locked ? cart_detail($cartId) : null;
+    $mine = null;
+    foreach ($cart['pledges'] ?? [] as $p) {
+        if ((int)$p['character_id'] === (int)$char['id']) {
+            $mine = $p;
+        }
+    }
+    if (!$cart || !$mine || $locked['status'] !== 'open' || !$cart['pooled']) {
+        throw new RuntimeException($locked && $locked['status'] === 'submitted'
+            ? 'That cart has gone to the DM, so pledges can’t change now.'
+            : 'They’ve stopped asking the party for that cart.');
+    }
+    if (!$cart['lines']) {
+        throw new RuntimeException('Everything in that cart has gone from the shelf.');
+    }
+    return $cart + ['mine' => $mine];
+}
+
+/** Pledge some coin towards a party member's pooled cart, or change a pledge. It leaves the purse only when the DM approves. */
+function pack_pool_pledge(int $cartId): void
+{
+    $char = require_player();
+    $amount = parse_price(post_str('amount', 40), whole: true);
+    if ($amount === null || $amount <= 0) {
+        back_to_pack('Name how much you’ll chip in, like “5 gp” or “2 gp 5 sp”.', 'error');
+    }
+    try {
+        $cart = transaction(function () use ($char, $cartId, $amount) {
+            $cart = locked_pool_ask($char, $cartId);
+            $room = pool_room($cart, (int)$char['id']);
+            if ($room <= 0) {
+                throw new RuntimeException("The rest of the party has already pledged all {$cart['character_name']} needs.");
+            }
+            if ($amount > $room) {
+                throw new RuntimeException("{$cart['character_name']}’s cart needs at most " . coins($room) . ' more from the party.');
+            }
+            $coin = (int)q_val('SELECT coin_cp FROM characters WHERE id = ?', [$char['id']]);
+            if ($amount > $coin) {
+                throw new RuntimeException('You have only ' . coins($coin) . '.');
+            }
+            q(
+                "UPDATE cart_pledges SET status = 'pledged', amount_cp = ?, answered_at = ? WHERE cart_id = ? AND character_id = ?",
+                [$amount, now(), $cartId, $char['id']]
+            );
+            return $cart;
+        });
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (RuntimeException $e) {
+        back_to_pack($e->getMessage(), 'error');
+    }
+    back_to_pack('You pledged ' . coins($amount) . " towards {$cart['character_name']}’s cart. It leaves your purse only when the DM approves it.");
+}
+
+/** Say no to chipping in for a party member's pooled cart, taking back any pledge. */
+function pack_pool_decline(int $cartId): void
+{
+    $char = require_player();
+    try {
+        $cart = transaction(function () use ($char, $cartId) {
+            $cart = locked_pool_ask($char, $cartId);
+            q(
+                "UPDATE cart_pledges SET status = 'declined', amount_cp = 0, answered_at = ? WHERE cart_id = ? AND character_id = ?",
+                [now(), $cartId, $char['id']]
+            );
+            return $cart;
+        });
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (RuntimeException $e) {
+        back_to_pack($e->getMessage(), 'error');
+    }
+    back_to_pack("You won’t chip in for {$cart['character_name']}’s cart.");
 }
 
 /** Put some of a pack stack in the party stash, for anyone in the party to take. Items on offer to sell stay. */

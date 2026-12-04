@@ -91,7 +91,7 @@ $nav = function (string $key, string $href, string $label, string $extra = '') u
       <a class="brand" href="<?= e(url('/shop')) ?>"><?= render('partials/icon_pouch', []) ?><span>Quartermaster</span></a>
       <nav class="topnav" aria-label="Player">
         <?= $nav('shop', '/shop', 'Shops') ?>
-        <?= $nav('pack', '/pack', 'My pack', $me ? render('partials/badge_oob', ['id' => 'offer-badge', 'count' => countered_sale_count((int)$me['id']), 'inline' => true, 'label' => 'counter-offers waiting']) : '') ?>
+        <?= $nav('pack', '/pack', 'My pack', $me ? render('partials/badge_oob', ['id' => 'offer-badge', 'count' => countered_sale_count((int)$me['id']) + pool_ask_count((int)$me['id']), 'inline' => true, 'label' => 'waiting on your answer']) : '') ?>
         <?= $nav('history', '/history', 'History') ?>
         <?= $nav('requests', '/requests', 'Requests', $me ? render('partials/badge_oob', ['id' => 'reply-badge', 'count' => unseen_reply_count((int)$me['id']), 'inline' => true, 'label' => 'new replies from the DM']) : '') ?>
       </nav>

@@ -36,7 +36,9 @@ function dm_cart_approve(int $cartId): void
 
     try {
         transaction(function () use ($cartId, $seen) {
-            // Lock the cart and the purse so two clicks can't spend the same coin twice.
+            // Lock the cart and the purse so two clicks can't spend the same coin twice. The campaign goes first, before
+            // the cart, as starting to share a purse locks it and then the carts it calls pools off on.
+            lock_campaign((int)q_val('SELECT ch.campaign_id FROM carts c JOIN characters ch ON ch.id = c.character_id WHERE c.id = ?', [$cartId]));
             $cart = q_one('SELECT * FROM carts WHERE id = ?' . for_update(), [$cartId]);
             if (!$cart || $cart['status'] !== 'submitted') {
                 throw new RuntimeException('That cart has already been handled.');
@@ -51,18 +53,29 @@ function dm_cart_approve(int $cartId): void
             if (!$lines) {
                 throw new RuntimeException('The cart is empty. Decline it instead.');
             }
-            if (cart_signature($lines) !== $seen) {
+            // The pledges of a pooled cart, with their characters locked, so the coin they promised can't go elsewhere meanwhile.
+            $pledged = $cart['pool_started_at'] !== null && !$purse['shared'] ? cart_pledges($cartId, pledgedOnly: true, lock: true) : [];
+            if (cart_signature($lines, $pledged) !== $seen) {
                 throw new CartChanged('This cart changed since you opened it. Check it again before approving.');
             }
             $total = 0;
             foreach ($lines as $l) {
                 $total += (int)$l['quantity'] * (int)$l['unit_price_cp'];
             }
-            if ($total > $purse['coin']) {
-                $short = coins($total - $purse['coin']);
+            $payments = pledge_payments($total, $pledged);
+            $own = $total - array_sum($payments);
+            foreach ($pledged as $p) {
+                $pays = $payments[(int)$p['character_id']];
+                if ($pays > (int)$p['coin_cp']) {
+                    throw new RuntimeException("{$p['character_name']} pledged " . coins($pays) . ' but has only ' . coins((int)$p['coin_cp'])
+                        . '. Adjust their purse, or decline the cart.');
+                }
+            }
+            if ($own > $purse['coin']) {
+                $short = coins($own - $purse['coin']);
                 throw new RuntimeException($purse['shared']
                     ? "The party purse is short {$short}. Adjust the cart or the purse first."
-                    : "{$char['name']} is short {$short}. Adjust the cart or their purse first.");
+                    : "{$char['name']} is short {$short}" . ($pledged ? ', even with what the party pledged' : '') . '. Adjust the cart or their purse first.');
             }
             foreach ($lines as $l) {
                 $label = named_with_notes($l['name'], $l['notes']);
@@ -85,7 +98,18 @@ function dm_cart_approve(int $cartId): void
                     : '';
                 log_inventory((int)$char['id'], 'purchase', $l, (int)$l['quantity'], notes: $l['notes'], detail: 'Bought at ' . $storeName . $haggled);
             }
-            change_purse($purse, -$total, 'purchase', 'Paid at ' . $storeName, "Paid at {$storeName}, for {$char['name']}");
+            foreach ($pledged as $p) {
+                $pays = $payments[(int)$p['character_id']];
+                // What it paid, which is less than the pledge if the DM cut the cart.
+                q('UPDATE cart_pledges SET amount_cp = ? WHERE cart_id = ? AND character_id = ?', [$pays, $cartId, $p['character_id']]);
+                if ($pays > 0) {
+                    q('UPDATE characters SET coin_cp = coin_cp - ? WHERE id = ?', [$pays, $p['character_id']]);
+                    log_inventory((int)$p['character_id'], 'purchase', coinCp: -$pays, detail: "Chipped in for {$char['name']}’s cart at {$storeName}");
+                }
+            }
+            if (!$pledged || $own > 0) {
+                change_purse($purse, -$own, 'purchase', 'Paid at ' . $storeName . ($pledged ? ', with ' . coins($total - $own) . ' from the party' : ''), "Paid at {$storeName}, for {$char['name']}");
+            }
             q("UPDATE carts SET status = 'approved', decided_at = ? WHERE id = ?", [now(), $cartId]);
         });
     } catch (CartChanged $e) {
@@ -97,9 +121,11 @@ function dm_cart_approve(int $cartId): void
     }
 
     $cart = cart_detail($cartId);
-    toast((int)$cart['shared_purse']
-        ? "Approved. The party purse paid " . coins($cart['total_cp']) . " for {$cart['character_name']}’s cart."
-        : "Approved. {$cart['character_name']} paid " . coins($cart['total_cp']) . '.');
+    toast(match (true) {
+        (bool)(int)$cart['shared_purse'] => "Approved. The party purse paid " . coins($cart['total_cp']) . " for {$cart['character_name']}’s cart.",
+        $cart['pledged_cp'] > 0          => "Approved. {$cart['character_name']} paid " . coins($cart['own_cp']) . ' and the party chipped in ' . coins($cart['total_cp'] - $cart['own_cp']) . '.',
+        default                          => "Approved. {$cart['character_name']} paid " . coins($cart['total_cp']) . '.',
+    });
     echo render('partials/cart_card', ['cart' => $cart]);
     echo render('partials/badge_oob', ['id' => 'cart-badge', 'count' => pending_cart_count()]);
     exit;

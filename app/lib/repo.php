@@ -822,19 +822,133 @@ function cart_detail(int $cartId): ?array
         $cart['total_cp'] += (int)$line['quantity'] * (int)$line['unit_price_cp'];
         $cart['unit_count'] += (int)$line['quantity'];
     }
-    $cart['signature'] = cart_signature($cart['lines']);
+    // Who was asked to chip in and what they said, and what each pledge and the cart's character would pay now.
+    // A settled cart keeps the split it was decided with, even once the party starts sharing a purse (which calls off
+    // only the pools still under way).
+    $settled = in_array($cart['status'], ['approved', 'declined'], true);
+    $cart['pooled'] = $cart['pool_started_at'] !== null && ($settled || !(int)$cart['shared_purse']);
+    $cart['pledges'] = $cart['pooled'] ? cart_pledges($cartId) : [];
+    $pledged = array_values(array_filter($cart['pledges'], fn($p) => $p['status'] === 'pledged'));
+    $cart['pledged_cp'] = array_sum(array_map(fn($p) => (int)$p['amount_cp'], $pledged));
+    $cart['payments'] = pledge_payments($cart['total_cp'], $pledged);
+    $cart['own_cp'] = $cart['total_cp'] - array_sum($cart['payments']);
+    $cart['signature'] = cart_signature($cart['lines'], $pledged);
     return $cart;
 }
 
 /**
- * What a cart's lines hold, quantities and prices, as one string. The DM's Approve sends the one their page showed,
- * so a cart that changed since (a player who withdrew and changed it, another tab's haggle) isn't paid for unseen.
+ * What a cart's lines hold, quantities and prices, and who pledged what towards it, as one string. The DM's Approve
+ * sends the one their page showed, so a cart that changed since (a player who withdrew and changed it, another tab's
+ * haggle, a pledger who left the party) isn't paid for unseen.
  */
-function cart_signature(array $lines): string
+function cart_signature(array $lines, array $pledged = []): string
 {
     $parts = array_map(fn($l) => (int)$l['id'] . ':' . (int)$l['quantity'] . ':' . (int)$l['unit_price_cp'], $lines);
+    foreach ($pledged as $p) {
+        $parts[] = 'p' . (int)$p['character_id'] . ':' . (int)$p['amount_cp'];
+    }
     sort($parts);
     return implode(',', $parts);
+}
+
+// Pooled purchases. In a campaign whose characters keep purses of their own, a player can ask the rest of the party to
+// chip in for an open cart (carts.pool_started_at). They can't change the cart while it asks, though the DM's changes
+// to the shelf reach it as they reach any open cart. Each other character answers in cart_pledges: some coin, or no.
+// Once the pledges and the player's own purse cover the cart, the player sends it to the DM, and approving it takes each
+// pledge from its character's purse and the rest from the player's. Until then a pledge is only a promise.
+
+/** Everyone asked to chip in for a cart, with their answer, name and own coin ('coin_cp'), in name order. */
+function cart_pledges(int $cartId, bool $pledgedOnly = false, bool $lock = false): array
+{
+    return q_all(
+        'SELECT p.*, ch.name AS character_name, ch.coin_cp FROM cart_pledges p JOIN characters ch ON ch.id = p.character_id
+          WHERE p.cart_id = ?' . ($pledgedOnly ? " AND p.status = 'pledged'" : '') . ' ORDER BY ch.name, ch.id' . ($lock ? for_update() : ''),
+        [$cartId]
+    );
+}
+
+/**
+ * The equal share of a pooled cart (cart_detail()): its total split between its character and everyone asked who
+ * hasn't said no, rounded up to the copper so the shares cover it.
+ */
+function pool_equal_share(array $cart): int
+{
+    $sharing = 1 + count(array_filter($cart['pledges'], fn($p) => $p['status'] !== 'declined'));
+    return intdiv($cart['total_cp'] + $sharing - 1, $sharing);
+}
+
+/**
+ * What each pledge (cart_pledges() rows) pays towards a cart costing $total, by character id. Pledges pay in full while
+ * they come to no more than the total. Should they come to more (the DM cut the cart after they were made), each pays
+ * the total in proportion to its pledge, the odd coppers going one each to the first. The cart's character pays the rest.
+ */
+function pledge_payments(int $total, array $pledged): array
+{
+    $sum = array_sum(array_map(fn($p) => (int)$p['amount_cp'], $pledged));
+    $pays = [];
+    foreach ($pledged as $p) {
+        $pays[(int)$p['character_id']] = $sum <= $total ? (int)$p['amount_cp'] : intdiv((int)$p['amount_cp'] * max(0, $total), $sum);
+    }
+    $odd = $sum > $total ? max(0, $total) - array_sum($pays) : 0;
+    foreach (array_keys($pays) as $id) {
+        if ($odd-- <= 0) {
+            break;
+        }
+        $pays[$id]++;
+    }
+    return $pays;
+}
+
+/**
+ * Where a cart asks a character to chip in now: it's open and pooling, and still holds something (the DM may have
+ * taken everything in it off the shelf). For SQL over cart_pledges p joined to carts c.
+ */
+const POOL_ASKING_SQL = "c.status = 'open' AND c.pool_started_at IS NOT NULL AND EXISTS (SELECT 1 FROM cart_items ci WHERE ci.cart_id = c.id)";
+
+/** The most a character asked to chip in for a pooled cart (cart_detail()) can pledge: what the others' pledges leave. */
+function pool_room(array $cart, int $characterId): int
+{
+    $others = 0;
+    foreach ($cart['pledges'] as $p) {
+        if ($p['status'] === 'pledged' && (int)$p['character_id'] !== $characterId) {
+            $others += (int)$p['amount_cp'];
+        }
+    }
+    return max(0, $cart['total_cp'] - $others);
+}
+
+/** Carts asking a character to chip in that they haven't answered, for the badge on their My pack link. */
+function pool_ask_count(int $characterId): int
+{
+    return (int)q_val(
+        "SELECT COUNT(*) FROM cart_pledges p JOIN carts c ON c.id = p.cart_id
+          WHERE p.character_id = ? AND p.status = 'asked' AND " . POOL_ASKING_SQL,
+        [$characterId]
+    );
+}
+
+/** The carts (cart_detail()) asking a character to chip in now, the ones they haven't answered first. */
+function pool_asks(int $characterId): array
+{
+    $ids = q_all(
+        "SELECT c.id FROM cart_pledges p JOIN carts c ON c.id = p.cart_id
+          WHERE p.character_id = ? AND " . POOL_ASKING_SQL . "
+          ORDER BY CASE p.status WHEN 'asked' THEN 0 ELSE 1 END, c.pool_started_at, c.id",
+        [$characterId]
+    );
+    return array_values(array_filter(array_map(fn($r) => cart_detail((int)$r['id']), $ids)));
+}
+
+/**
+ * Stop every cart in a campaign that hasn't been settled from asking the party to chip in, dropping the pledges. For a
+ * campaign that starts sharing one purse, which then pays for its carts alone. Call inside a transaction.
+ */
+function end_pools(int $campaignId): void
+{
+    $unsettled = "SELECT c.id FROM carts c JOIN characters ch ON ch.id = c.character_id
+                   WHERE ch.campaign_id = ? AND c.status IN ('open','submitted') AND c.pool_started_at IS NOT NULL";
+    q("DELETE FROM cart_pledges WHERE cart_id IN ({$unsettled})", [$campaignId]);
+    q("UPDATE carts SET pool_started_at = NULL WHERE id IN (SELECT id FROM ({$unsettled}) pooled)", [$campaignId]);
 }
 
 /** The most a sale can ask or be offered, so a purse can't run past what its column holds (10 million gp). */
@@ -1091,6 +1205,8 @@ function set_shared_purse(int $campaignId, bool $on): array
                 }
             }
             q('UPDATE campaigns SET shared_purse = 1, purse_cp = ? WHERE id = ?', [$purse + $moved, $campaignId]);
+            // The party purse pays for every cart now, so nobody needs to chip in.
+            end_pools($campaignId);
             return [$campaign, $moved];
         }
 

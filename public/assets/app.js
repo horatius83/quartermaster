@@ -498,6 +498,15 @@
     showToast('The server had trouble (' + evt.detail.xhr.status + '). Try again.', 'error');
   });
 
+  // A cart asking the party to chip in fetches itself every few seconds to show their answers (views/partials/shop_cart.php),
+  // but not while the player is in it or has typed a note, which the redraw would throw away.
+  window.qmCartIdle = function () {
+    var cart = document.getElementById('cart');
+    if (!cart || cart.contains(document.activeElement)) return false;
+    var note = cart.querySelector('textarea');
+    return !(note && note.value);
+  };
+
   // Flash messages rendered with the page fade out like toasts.
   function initPageToasts() {
     var box = container();
