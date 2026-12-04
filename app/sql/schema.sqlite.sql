@@ -147,7 +147,9 @@ CREATE TABLE carts (
   submitted_at TEXT NULL,
   decided_at   TEXT NULL,
   -- The share of the store's prices the character paid when they sent it (see store_prices).
-  price_pct    INTEGER NOT NULL DEFAULT 100
+  price_pct    INTEGER NOT NULL DEFAULT 100,
+  -- When the character asked their party to chip in for it (see cart_pledges), or NULL for a cart they pay for alone.
+  pool_started_at TEXT NULL
 );
 
 CREATE TABLE cart_items (
@@ -161,6 +163,20 @@ CREATE TABLE cart_items (
   list_price_cp INTEGER NULL,
   UNIQUE (cart_id, item_id, notes)
 );
+
+-- What each other character in the party said when a cart's character asked them to chip in for it (carts.pool_started_at).
+-- asked waits on them; pledged promises amount_cp, which only leaves their purse when the DM approves the cart, and only
+-- while it's open (the cart's character, pooling) or submitted. Their campaign's characters keep purses of their own.
+CREATE TABLE cart_pledges (
+  cart_id      INTEGER NOT NULL REFERENCES carts(id) ON DELETE CASCADE,
+  character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  status       TEXT NOT NULL DEFAULT 'asked' CHECK (status IN ('asked','pledged','declined')),
+  amount_cp    INTEGER NOT NULL DEFAULT 0,
+  asked_at     TEXT NOT NULL,
+  answered_at  TEXT NULL,
+  PRIMARY KEY (cart_id, character_id)
+);
+CREATE INDEX ix_cart_pledges_character ON cart_pledges (character_id, status);
 
 -- A player's offer to sell a stack from their pack (character + item + notes, as add_to_inventory stacks them).
 -- pending waits on the DM; countered waits on the player, at offer_cp. Coin and items only move when it is sold:

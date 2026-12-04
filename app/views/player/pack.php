@@ -17,6 +17,51 @@
       <p class="muted" style="margin:0;max-width:680px">Your party shares one purse: purchases come out of it and sales go into it. Put things in the party stash for anyone in the party to take.</p>
     <?php endif; ?>
 
+    <?php if ($asks): ?>
+      <section aria-labelledby="asks-h">
+        <h2 class="section-title" id="asks-h">Your party asks you to chip in</h2>
+        <ul class="list-plain card" style="padding:0 18px" id="pool-asks">
+          <?php foreach ($asks as $a):
+            $mine = current(array_filter($a['pledges'], fn($p) => (int)$p['character_id'] === (int)$char['id']));
+            $share = pool_equal_share($a);
+            // An equal share, unless the others' pledges leave less, or this purse holds less: the most it can pledge.
+            $room = pool_room($a, (int)$char['id']);
+            $suggest = min($share, $room, max($coin, 1));
+            $sharing = 1 + count(array_filter($a['pledges'], fn($p) => $p['status'] !== 'declined'));
+            $aid = 'pool-' . (int)$a['id'];
+            [$statusClass, $statusLabel] = match ($mine['status']) {
+                'pledged'  => ['open', 'You pledged ' . coins((int)$mine['amount_cp'])],
+                'declined' => ['declined', 'You said no'],
+                default    => ['pending', 'Waiting on you'],
+            }; ?>
+            <li class="pool-ask card-stack" aria-labelledby="<?= $aid ?>-h">
+              <div class="row-between" style="align-items:flex-start">
+                <span id="<?= $aid ?>-h"><strong><?= e($a['character_name']) ?></strong> is buying at <?= e($a['store_name']) ?>, for <strong><?= e(coins($a['total_cp'])) ?></strong></span>
+                <span class="status status-<?= $statusClass ?>"><?= e($statusLabel) ?></span>
+              </div>
+              <div class="muted small"><?= e(implode(', ', array_map(fn($l) => $l['quantity'] . ' × ' . named_with_notes($l['name'], $l['notes']), $a['lines']))) ?></div>
+              <div class="small">The party has pledged <?= e(coins($a['pledged_cp'])) ?> so far. An equal share is <strong><?= e(coins($share)) ?></strong>, between the <?= $sharing ?> of you still in.<?php if ($room <= 0): ?> The others have pledged all of it.<?php elseif ($room < $share): ?> The others’ pledges leave only <?= e(coins($room)) ?> for you.<?php endif; ?></div>
+              <form class="form-row" method="post" action="<?= e(url('/pack/pools/' . $a['id'] . '/pledge')) ?>">
+                <?= csrf_field() ?>
+                <label class="field mid" for="<?= $aid ?>-amount">Your pledge
+                  <input id="<?= $aid ?>-amount" name="amount" maxlength="40" required
+                    value="<?= e(coins($mine['status'] === 'pledged' ? (int)$mine['amount_cp'] : $suggest)) ?>">
+                </label>
+                <button class="btn btn-go" type="submit"><?= $mine['status'] === 'pledged' ? 'Change pledge' : 'Chip in' ?></button>
+              </form>
+              <?php if ($mine['status'] !== 'declined'): ?>
+                <form method="post" action="<?= e(url('/pack/pools/' . $a['id'] . '/decline')) ?>">
+                  <?= csrf_field() ?>
+                  <button class="btn btn-ghost" type="submit"><?= $mine['status'] === 'pledged' ? 'Take back my pledge' : 'Not this time' ?></button>
+                </form>
+              <?php endif; ?>
+              <p class="muted small" style="margin:0">You have <?= e(coins($coin)) ?>. A pledge only leaves your purse when the DM approves <?= e($a['character_name']) ?>’s cart.</p>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      </section>
+    <?php endif; ?>
+
     <div class="table-wrap">
       <table class="ledger" style="min-width:640px">
         <thead><tr><th>Item</th><th>Category</th><th>Qty</th><th>Weight</th><th><span class="visually-hidden">Sell</span></th></tr></thead>
@@ -162,7 +207,7 @@
           $label = ['submitted' => 'Waiting on DM', 'approved' => 'Approved', 'declined' => 'Declined'][$o['status']] ?? $o['status']; ?>
           <li style="padding:12px 0">
             <div class="row-between">
-              <span><strong><?= e($o['store_name']) ?></strong> · <?= (int)$o['unit_count'] ?> items · <?= e(coins($o['total_cp'])) ?></span>
+              <span><strong><?= e($o['store_name']) ?></strong> · <?= (int)$o['unit_count'] ?> items · <?= e(coins($o['total_cp'])) ?><?php if ($o['pledged_cp'] > 0): ?> · <?= $o['status'] === 'approved' ? 'the party chipped in' : 'the party pledged' ?> <?= e(coins($o['total_cp'] - $o['own_cp'])) ?><?php endif; ?></span>
               <span class="status status-<?= e($o['status']) ?>"><?= e($label) ?></span>
             </div>
             <?php if ($o['status'] === 'declined' && $o['dm_note'] !== ''): ?>

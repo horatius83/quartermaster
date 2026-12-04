@@ -1,6 +1,8 @@
 <?php
 $pending = $cart['status'] === 'submitted';
-$short = $cart['total_cp'] > (int)$cart['coin_cp'];
+// A pooled cart is paid by each pledge and the rest by its character, so each of their purses has to cover their part.
+$pledged = array_values(array_filter($cart['pledges'], fn($p) => $p['status'] === 'pledged'));
+$short = $cart['own_cp'] > (int)$cart['coin_cp'];
 $labels = ['submitted' => 'Pending', 'approved' => 'Approved', 'declined' => 'Declined', 'open' => 'Open'];
 $when = $pending ? 'sent ' . time_ago($cart['submitted_at']) : strtolower($labels[$cart['status']]) . ' ' . time_ago($cart['decided_at']);
 ?>
@@ -57,13 +59,36 @@ $when = $pending ? 'sent ' . time_ago($cart['submitted_at']) : strtolower($label
     <p class="notice notice-warn" style="margin:0">“<?= e($cart['player_note']) ?>”</p>
   <?php endif; ?>
 
+  <?php if ($pledged): ?>
+    <section class="pool card-stack" aria-label="Who pays">
+      <h4 class="pool-title"><?= $pending ? 'Pooled with the party' : 'Paid with the party' ?></h4>
+      <ul class="list-plain pool-list">
+        <?php foreach ($pledged as $p): $pays = $cart['payments'][(int)$p['character_id']]; ?>
+          <li class="row-between">
+            <span><?= e($p['character_name']) ?></span>
+            <span class="nowrap"><?= e(coins($pays)) ?><?php if ($pending): ?>
+              <?php if ($pays > (int)$p['coin_cp']): ?><span style="color:var(--clay-dark)"> · has only <?= e(coins((int)$p['coin_cp'])) ?></span>
+              <?php else: ?><span class="muted small"> · holds <?= e(coins((int)$p['coin_cp'])) ?></span><?php endif; ?>
+              <?php if ($pays < (int)$p['amount_cp']): ?><span class="muted small"> (pledged <?= e(coins((int)$p['amount_cp'])) ?>)</span><?php endif; ?>
+            <?php endif; ?></span>
+          </li>
+        <?php endforeach; ?>
+        <li class="row-between"><span><?= e($cart['character_name']) ?> <span class="muted small">(the rest)</span></span><span class="nowrap"><?= e(coins($cart['own_cp'])) ?></span></li>
+      </ul>
+    </section>
+  <?php endif; ?>
+
   <?php if ($pending): ?>
+    <?php foreach ($pledged as $p): if ($cart['payments'][(int)$p['character_id']] > (int)$p['coin_cp']): ?>
+      <p class="notice notice-err" style="margin:0"><?= e($p['character_name']) ?> pledged <?= e(coins($cart['payments'][(int)$p['character_id']])) ?> but holds <?= e(coins((int)$p['coin_cp'])) ?>.</p>
+    <?php endif; endforeach; ?>
     <p class="notice <?= $short ? 'notice-err' : 'notice-ok' ?>" style="margin:0">
       <?php $purseName = (int)$cart['shared_purse'] ? 'party purse' : 'purse'; ?>
+      <?php if ($pledged) { $purseName = e($cart['character_name']) . '’s purse'; } ?>
       <?php if ($short): ?>
-        Short on coin: <?= $purseName ?> holds <?= e(coins((int)$cart['coin_cp'])) ?>, needs <?= e(coins($cart['total_cp'] - (int)$cart['coin_cp'])) ?> more.
+        Short on coin: <?= $purseName ?> holds <?= e(coins((int)$cart['coin_cp'])) ?>, needs <?= e(coins($cart['own_cp'] - (int)$cart['coin_cp'])) ?> more.
       <?php else: ?>
-        <?= ucfirst($purseName) ?>: <?= e(coins((int)$cart['coin_cp'])) ?> → <?= e(coins((int)$cart['coin_cp'] - $cart['total_cp'])) ?> after purchase.
+        <?= ucfirst($purseName) ?>: <?= e(coins((int)$cart['coin_cp'])) ?> → <?= e(coins((int)$cart['coin_cp'] - $cart['own_cp'])) ?> after purchase.
       <?php endif; ?>
     </p>
     <div class="actions">

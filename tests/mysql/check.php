@@ -1,21 +1,26 @@
 <?php
 // Checks item tags, rulesets, sales and requests against a real MySQL or MariaDB, which the SQLite end-to-end tests can't: that
-// upgrades 005, 006, 008, 009, 010, 011, 012 and 013 run, that 006, 009, 011 and 013 finish if interrupted, that the tag column stores, sorts and
-// cascades the way the app relies on, and that a sale settles and the party stash moves under MySQL's row locks. Run by
-// tests/mysql/run.mjs.
+// upgrades 005, 006, 008, 009, 010, 011, 012, 013 and 014 run, that 006, 009, 011, 013 and 014 finish if interrupted, that the tag column stores, sorts and
+// cascades the way the app relies on, and that a sale settles, the party stash moves and pooled carts' pledges lock and
+// end under MySQL's row locks. Run by tests/mysql/run.mjs.
 declare(strict_types=1);
 
 putenv('QM_CONFIG=' . __DIR__ . '/config.php');
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $cfg = (require __DIR__ . '/config.php')['mysql'];
 
-// Build the current schema, then undo upgrades 013, 012, 011, 010, 009, 008, 006 and 005: a database from just before them.
+// Build the current schema, then undo upgrades 014, 013, 012, 011, 010, 009, 008, 006 and 005: a database from just before them.
 $raw = new PDO("mysql:host={$cfg['host']};dbname={$cfg['database']};charset=utf8mb4", $cfg['username'], $cfg['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $schema = preg_replace('/^\s*--.*$/m', '', file_get_contents(__DIR__ . '/../../app/sql/schema.mysql.sql'));
 foreach (array_filter(array_map('trim', explode(';', $schema))) as $statement) {
     $raw->exec($statement);
 }
-// The app only looks for missing upgrades when the newest is missing, so every undo below starts with the newest: 013, then 012.
+// The app only looks for missing upgrades when the newest is missing, so every undo below starts with the newest: 014, then 013.
+$undoPooledPurchases = function () use ($raw): void {
+    $raw->exec('DROP TABLE cart_pledges');
+    $raw->exec('ALTER TABLE carts DROP COLUMN pool_started_at');
+};
+$undoPooledPurchases();
 $undoStoreBias = function () use ($raw): void {
     $raw->exec('DROP TABLE store_prices');
     $raw->exec('DROP TABLE stock_viewers');
@@ -86,14 +91,24 @@ $check('so the character on it can still shop there, and no one else is let in',
 q('DELETE FROM stores WHERE id IN (?, ?)', [$openShop, $gatedShop]);
 q('DELETE FROM characters WHERE id = ?', [$gateKeeper]);
 $check('upgrade 013 created the price and viewer tables', [0, 0], [(int)q_val('SELECT COUNT(*) FROM store_prices'), (int)q_val('SELECT COUNT(*) FROM stock_viewers')]);
+$check('upgrade 014 lets a cart ask the party to chip in', ['pool_started_at'], $columnsOf('carts', ['pool_started_at']));
+$check('upgrade 014 created the pledges table', 0, (int)q_val('SELECT COUNT(*) FROM cart_pledges'));
+
+// Upgrade 014 stopped before its table: the next run skips the column that's there and makes it.
+$raw->exec('DROP TABLE cart_pledges');
+apply_upgrades(db());
+$check('an interrupted upgrade 014 is finished by the next run', 0, (int)q_val('SELECT COUNT(*) FROM cart_pledges'));
 
 // Upgrade 013 stopped before its last table: the next run skips the column and table that are there and makes it.
+// Upgrade 014 never ran after it, so it's undone too.
+$undoPooledPurchases();
 $raw->exec('DROP TABLE store_prices');
 apply_upgrades(db());
 $check('an interrupted upgrade 013 is finished by the next run', 0, (int)q_val('SELECT COUNT(*) FROM store_prices'));
 
 // Upgrade 011 stopped before its table: the next run skips the columns that are there and makes it. Upgrades 012 and 013
 // never ran after it, so they're undone too.
+$undoPooledPurchases();
 $undoStoreBias();
 $undoHaggledPrices();
 $raw->exec('DROP TABLE party_items');
@@ -104,6 +119,7 @@ $check('an interrupted upgrade 011 is finished by the next run', 0, (int)q_val('
 // 013 never ran after it, so they're undone too (the app only looks further when the newest one is missing).
 $raw->exec('DROP TABLE requests');
 $raw->exec('ALTER TABLE store_stock ADD UNIQUE KEY uq_stock_store_item (store_id, item_id), DROP INDEX uq_stock_store_item_notes, DROP COLUMN notes');
+$undoPooledPurchases();
 $undoStoreBias();
 $undoHaggledPrices();
 $undoPartyPurse();
@@ -121,6 +137,7 @@ $check('the notes keys fit a COMPACT table', ['uq_stock_store_item_notes'], $uni
 $raw->exec('ALTER TABLE store_stock ADD UNIQUE KEY uq_stock_store_item (store_id, item_id), DROP INDEX uq_stock_store_item_notes, DROP COLUMN notes');
 $raw->exec('ALTER TABLE cart_items ADD UNIQUE KEY uq_cart_item (cart_id, item_id), DROP INDEX uq_cart_item_notes, DROP COLUMN notes');
 $raw->exec('DROP TABLE sales');
+$undoPooledPurchases();
 $undoStoreBias();
 $undoHaggledPrices();
 $undoPartyPurse();
@@ -327,6 +344,35 @@ $check('a biased price stops at what the column holds', PRICE_CP_LIMIT, (int)q_v
 q('DELETE FROM characters WHERE id = ?', [$buyer]);
 q('DELETE FROM stores WHERE id = ?', [$shop]);
 q('DELETE FROM items WHERE id = ?', [$scroll]);
+
+// A pooled cart's pledges, read with their characters locked as approving it reads them, and called off when the
+// campaign starts sharing one purse (an update MySQL only allows through a derived table).
+$poolShop = insert("INSERT INTO stores (campaign_id, name, created_at) VALUES ((SELECT MIN(id) FROM campaigns), 'Pool shop', ?)", [now()]);
+$poolCampaign = (int)q_val('SELECT campaign_id FROM stores WHERE id = ?', [$poolShop]);
+$poolBuyer = insert('INSERT INTO characters (campaign_id, name, coin_cp, created_at) VALUES (?, ?, 100, ?)', [$poolCampaign, 'Pool buyer', now()]);
+$poolCart = insert("INSERT INTO carts (character_id, store_id, status, created_at, pool_started_at) VALUES (?, ?, 'submitted', ?, ?)", [$poolBuyer, $poolShop, now(), now()]);
+$pledgers = [];
+foreach (['Zed' => 'pledged', 'Abel' => 'pledged', 'Mira' => 'declined', 'Noor' => 'asked'] as $name => $status) {
+    $pledgers[$name] = insert('INSERT INTO characters (campaign_id, name, coin_cp, created_at) VALUES (?, ?, 500, ?)', [$poolCampaign, $name, now()]);
+    q('INSERT INTO cart_pledges (cart_id, character_id, status, amount_cp, asked_at) VALUES (?, ?, ?, ?, ?)', [$poolCart, $pledgers[$name], $status, $status === 'pledged' ? 300 : 0, now()]);
+}
+$locked = transaction(fn() => cart_pledges($poolCart, pledgedOnly: true, lock: true));
+$check('the pledges are read in name order, with their pledgers’ coin', [['Abel', 300, 500], ['Zed', 300, 500]],
+    array_map(fn($p) => [$p['character_name'], (int)$p['amount_cp'], (int)$p['coin_cp']], $locked));
+$check('pledges over a cut cart pay in proportion', [$pledgers['Abel'] => 251, $pledgers['Zed'] => 250], pledge_payments(501, $locked));
+$check('a submitted cart asks nobody', 0, pool_ask_count($pledgers['Noor']));
+q("UPDATE carts SET status = 'open' WHERE id = ?", [$poolCart]);
+$check('an open one with nothing in it asks nobody', 0, pool_ask_count($pledgers['Noor']));
+q('INSERT INTO cart_items (cart_id, item_id, quantity, unit_price_cp) VALUES (?, (SELECT MIN(id) FROM items), 1, 501)', [$poolCart]);
+$check('an open one asks those who haven’t answered', [1, 0], [pool_ask_count($pledgers['Noor']), pool_ask_count($pledgers['Zed'])]);
+transaction(fn() => end_pools($poolCampaign));
+$check('ending the pools drops the pledges and stops the cart asking', [0, null],
+    [(int)q_val('SELECT COUNT(*) FROM cart_pledges WHERE cart_id = ?', [$poolCart]), q_val('SELECT pool_started_at FROM carts WHERE id = ?', [$poolCart])]);
+q('INSERT INTO cart_pledges (cart_id, character_id, status, amount_cp, asked_at) VALUES (?, ?, ?, 0, ?)', [$poolCart, $pledgers['Noor'], 'asked', now()]);
+q('DELETE FROM characters WHERE id = ?', [$pledgers['Noor']]);
+$check('a character’s pledges go with them', 0, (int)q_val('SELECT COUNT(*) FROM cart_pledges WHERE cart_id = ?', [$poolCart]));
+q('DELETE FROM stores WHERE id = ?', [$poolShop]);
+q('DELETE FROM characters WHERE campaign_id = ? AND id IN (' . implode(',', array_map('intval', [$poolBuyer, ...array_values($pledgers)])) . ')', [$poolCampaign]);
 
 // The longest request and reply the forms allow fit, and they go when their character does.
 $writer = insert('INSERT INTO characters (campaign_id, name, created_at) VALUES (?, ?, ?)', [$other, 'Writer', now()]);

@@ -448,6 +448,16 @@ tr.htmx-swapping, li.htmx-swapping, article.htmx-swapping { opacity: 0; transiti
 .cart-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
 .cart-line .name { flex: 1; min-width: 0; }
 
+/* A cart pooled with the party, and the asks to chip in on a pack. */
+.pool { border-top: 1px dashed var(--rule); padding-top: 8px; }
+.pool-title { font-family: var(--display); font-size: 28px; margin: 0; }
+.pool-list li { padding: 3px 0; }
+.pool-answer { white-space: nowrap; }
+.pool-pledged { color: var(--moss); }
+.pool-declined, .pool-asked { color: var(--ink-soft); }
+.pool-ask { padding: 14px 0; border-bottom: 1px dashed var(--rule); }
+.pool-ask:last-child { border-bottom: 0; }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
