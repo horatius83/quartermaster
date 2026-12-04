@@ -8,10 +8,10 @@
   <h2 id="give-h" class="section-title" style="font-size:28px"><?= e($title) ?></h2>
   <p class="muted small" style="margin:-6px 0 0">Category, weight and value are only used when the item isn’t in the catalog yet.</p>
   <form id="give-form" class="form-row" hx-post="<?= e($action) ?>" hx-target="#inv-body" hx-swap="outerHTML">
-    <?= render('partials/item_suggest', ['id' => 'give-item', 'label' => 'Item', 'placeholder' => $placeholder]) ?>
+    <?= render('partials/item_suggest', ['id' => 'give-item', 'label' => 'Item', 'placeholder' => $placeholder, 'packOnly' => true]) ?>
     <label class="field mid">Category
       <select name="category_id">
-        <?php foreach (categories() as $cat): ?><option value="<?= (int)$cat['id'] ?>"><?= e($cat['name']) ?></option><?php endforeach; ?>
+        <?php foreach (pack_categories() as $cat): ?><option value="<?= (int)$cat['id'] ?>"><?= e($cat['name']) ?></option><?php endforeach; ?>
       </select>
     </label>
     <label class="field tiny">Qty

@@ -165,6 +165,37 @@ function categories(): array
     return $cats ??= q_all('SELECT id, name, slug FROM categories ORDER BY sort_order, name');
 }
 
+/**
+ * The category of services: a room at the inn, a spell cast, a ferry ride. Stores stock them and players buy them like
+ * anything else, but they're paid for without going into a pack (or the party stash), so the pack history is their record.
+ */
+const SERVICE_SLUG = 'service';
+
+/** Whether a category, by id, is the one for services. */
+function is_service_category(int $categoryId): bool
+{
+    return (category_by_id($categoryId)['slug'] ?? '') === SERVICE_SLUG;
+}
+
+/**
+ * Refuse (RuntimeException) to put a service in a pack or the party stash. Call inside the transaction that adds $item
+ * (needs 'id' and 'name'): it locks the item's catalog row, as dm_catalog_update() does before turning an item into a
+ * service, so a give and that edit can't both pass their checks at once.
+ */
+function lock_pack_item(array $item): void
+{
+    $categoryId = (int)q_val('SELECT category_id FROM items WHERE id = ?' . for_update(), [$item['id']]);
+    if (is_service_category($categoryId)) {
+        throw new RuntimeException("{$item['name']} is a service, so it can’t go in a pack. Stock it in a store instead.");
+    }
+}
+
+/** The categories things in a pack or the party stash can be in: all but services. */
+function pack_categories(): array
+{
+    return array_values(array_filter(categories(), fn($c) => $c['slug'] !== SERVICE_SLUG));
+}
+
 function category_by_id(int $id): ?array
 {
     foreach (categories() as $c) {

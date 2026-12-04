@@ -1,6 +1,6 @@
 <?php
 // Checks item tags, rulesets, sales and requests against a real MySQL or MariaDB, which the SQLite end-to-end tests can't: that
-// upgrades 005, 006, 008, 009, 010, 011, 012 and 013 run, that 006, 009, 011 and 013 finish if interrupted, that the tag column stores, sorts and
+// upgrades 005, 006, 008, 009, 010, 011, 012, 013 and 014 run, that 006, 009, 011 and 013 finish if interrupted, that the tag column stores, sorts and
 // cascades the way the app relies on, and that a sale settles and the party stash moves under MySQL's row locks. Run by
 // tests/mysql/run.mjs.
 declare(strict_types=1);
@@ -9,14 +9,17 @@ putenv('QM_CONFIG=' . __DIR__ . '/config.php');
 $_SERVER['SCRIPT_NAME'] = '/index.php';
 $cfg = (require __DIR__ . '/config.php')['mysql'];
 
-// Build the current schema, then undo upgrades 013, 012, 011, 010, 009, 008, 006 and 005: a database from just before them.
+// Build the current schema, then undo upgrades 014, 013, 012, 011, 010, 009, 008, 006 and 005: a database from just before them.
 $raw = new PDO("mysql:host={$cfg['host']};dbname={$cfg['database']};charset=utf8mb4", $cfg['username'], $cfg['password'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $schema = preg_replace('/^\s*--.*$/m', '', file_get_contents(__DIR__ . '/../../app/sql/schema.mysql.sql'));
 foreach (array_filter(array_map('trim', explode(';', $schema))) as $statement) {
     $raw->exec($statement);
 }
-// The app only looks for missing upgrades when the newest is missing, so every undo below starts with the newest: 013, then 012.
-$undoStoreBias = function () use ($raw): void {
+// The app only looks for missing upgrades when the newest is missing, so every undo below starts with the newest: 014,
+// then 013, then 012. Undoing 013 undoes 014 too, since nothing older ever runs while 014's row is there.
+$undoServices = fn() => $raw->exec("DELETE FROM categories WHERE slug = 'service'");
+$undoStoreBias = function () use ($raw, $undoServices): void {
+    $undoServices();
     $raw->exec('DROP TABLE store_prices');
     $raw->exec('DROP TABLE stock_viewers');
     $raw->exec('ALTER TABLE carts DROP COLUMN price_pct');
@@ -86,8 +89,21 @@ $check('so the character on it can still shop there, and no one else is let in',
 q('DELETE FROM stores WHERE id IN (?, ?)', [$openShop, $gatedShop]);
 q('DELETE FROM characters WHERE id = ?', [$gateKeeper]);
 $check('upgrade 013 created the price and viewer tables', [0, 0], [(int)q_val('SELECT COUNT(*) FROM store_prices'), (int)q_val('SELECT COUNT(*) FROM stock_viewers')]);
+$check('upgrade 014 added the Service category, once', ['Service'], array_column(q_all("SELECT name FROM categories WHERE slug = 'service'"), 'name'));
+// Run again by hand, it adds nothing.
+foreach (array_filter(array_map('trim', explode(';', preg_replace('/^\s*--.*$/m', '', file_get_contents(__DIR__ . '/../../app/sql/upgrade-014-services.mysql.sql'))))) as $statement) {
+    $raw->exec($statement);
+}
+$check('upgrade 014 is safe to run twice', 1, (int)q_val("SELECT COUNT(*) FROM categories WHERE slug = 'service'"));
+// A Service category the database already had under another slug is the one: the upgrade gives it the slug it checks for,
+// rather than adding nothing and running again on every request.
+$raw->exec("UPDATE categories SET slug = 'services' WHERE name = 'Service'");
+apply_upgrades(db());
+$check('upgrade 014 gives a Service category it finds the slug it checks for', ['service'], array_column(q_all("SELECT slug FROM categories WHERE name = 'Service'"), 'slug'));
 
-// Upgrade 013 stopped before its last table: the next run skips the column and table that are there and makes it.
+// Upgrade 013 stopped before its last table: the next run skips the column and table that are there and makes it. Upgrade
+// 014 never ran after it, so it's undone too.
+$undoServices();
 $raw->exec('DROP TABLE store_prices');
 apply_upgrades(db());
 $check('an interrupted upgrade 013 is finished by the next run', 0, (int)q_val('SELECT COUNT(*) FROM store_prices'));

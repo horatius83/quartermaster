@@ -8,6 +8,7 @@ $labels = [
     'move_out' => 'Handed over',
     'move_in'  => 'Received',
     'purchase' => 'Bought',
+    'service'  => 'Service paid for',
     'sell'     => 'Sold',
     'coin'     => 'Purse changed',
 ];
@@ -19,7 +20,12 @@ foreach ($rows as $l):
       <td><?php if ((int)($l['party'] ?? 0)): ?><a href="<?= e(url('/dm/history/party')) ?>">Party purse</a><?php elseif ($l['character_id'] !== null): ?><a href="<?= e(url('/dm/history/' . $l['character_id'])) ?>"><?= e($l['character_name']) ?></a><?php else: ?><?= e($l['character_name']) ?> <span class="muted small">(left the party)</span><?php endif; ?></td>
     <?php endif; ?>
     <td>
-      <?php if ($l['item_name'] !== ''): ?>
+      <?php if ($l['action'] === 'service'): ?>
+        <?php // Nothing went into the pack, so it's a count, not a change. ?>
+        <span class="delta delta-service"><?= abs((int)$l['quantity']) ?> ×</span>
+        <span class="item-name"><?= e($l['item_name']) ?></span>
+        <?php if ($l['notes'] !== ''): ?><div class="muted small"><?= e($l['notes']) ?></div><?php endif; ?>
+      <?php elseif ($l['item_name'] !== ''): ?>
         <span class="delta <?= $up ? 'delta-up' : 'delta-down' ?>"><?= $up ? '+' : '−' ?><?= abs((int)$l['quantity']) ?></span>
         <span class="item-name"><?= e($l['item_name']) ?></span>
         <?php if ($l['notes'] !== ''): ?><div class="muted small"><?= e($l['notes']) ?></div><?php endif; ?>

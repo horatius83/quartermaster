@@ -11,6 +11,8 @@ const UPGRADED = {
   sessionVersions: [0, 0, 0, 0],
   // Upgrade 005: the table is there, with nothing tagged yet.
   itemTags: 0,
+  // Upgrade 014: stores can sell services.
+  services: ['Service'],
   characters: [1, 1],
   stores: [1],
   log: [1, 1],
