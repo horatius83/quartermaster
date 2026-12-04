@@ -45,7 +45,7 @@ function dm_cart_approve(int $cartId): void
             $char = $purse['char'];
             $storeName = (string)q_val('SELECT name FROM stores WHERE id = ?', [$cart['store_id']]);
             $lines = q_all(
-                'SELECT ci.*, i.name FROM cart_items ci JOIN items i ON i.id = ci.item_id WHERE ci.cart_id = ?',
+                'SELECT ci.*, i.name, i.category_id FROM cart_items ci JOIN items i ON i.id = ci.item_id WHERE ci.cart_id = ?',
                 [$cartId]
             );
             if (!$lines) {
@@ -79,10 +79,15 @@ function dm_cart_approve(int $cartId): void
                     }
                     q('UPDATE store_stock SET quantity = quantity - ? WHERE id = ?', [$l['quantity'], $stock['id']]);
                 }
-                add_to_inventory((int)$char['id'], (int)$l['item_id'], (int)$l['quantity'], $l['notes']);
                 $haggled = $l['list_price_cp'] !== null
                     ? ', for ' . coins((int)$l['unit_price_cp']) . ' each (shelf price ' . coins((int)$l['list_price_cp']) . ')'
                     : '';
+                if (is_service_category((int)$l['category_id'])) {
+                    // Paid for, not carried: the history records it, and the pack stays as it is.
+                    log_inventory((int)$char['id'], 'service', $l, (int)$l['quantity'], notes: $l['notes'], detail: 'At ' . $storeName . $haggled);
+                    continue;
+                }
+                add_to_inventory((int)$char['id'], (int)$l['item_id'], (int)$l['quantity'], $l['notes']);
                 log_inventory((int)$char['id'], 'purchase', $l, (int)$l['quantity'], notes: $l['notes'], detail: 'Bought at ' . $storeName . $haggled);
             }
             change_purse($purse, -$total, 'purchase', 'Paid at ' . $storeName, "Paid at {$storeName}, for {$char['name']}");
