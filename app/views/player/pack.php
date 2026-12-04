@@ -19,7 +19,7 @@
 
     <div class="table-wrap">
       <table class="ledger" style="min-width:640px">
-        <thead><tr><th>Item</th><th>Category</th><th>Qty</th><th>Weight</th><th><span class="visually-hidden">Sell</span></th></tr></thead>
+        <thead><tr><th>Item</th><th>Category</th><th>Qty</th><th>Weight</th><th><span class="visually-hidden">Sell or give</span></th></tr></thead>
         <tbody>
           <?php foreach ($rows as $r): $sid = 'sell-' . (int)$r['id']; ?>
             <tr>
@@ -57,6 +57,25 @@
                       <button class="btn btn-primary" type="submit">Offer to the DM</button>
                     </form>
                   </details>
+                  <?php if ($party): ?>
+                    <details class="inline sell-details">
+                      <summary aria-label="Give <?= e($r['name']) ?> to someone in the party">Give…</summary>
+                      <form class="sell-form card-stack" method="post" action="<?= e(url('/pack/' . $r['id'] . '/give')) ?>">
+                        <?= csrf_field() ?>
+                        <div class="form-row">
+                          <label class="field tiny" for="<?= $sid ?>-give-qty">How many
+                            <input id="<?= $sid ?>-give-qty" name="quantity" type="number" min="1" max="<?= (int)$r['sellable'] ?>" value="<?= (int)$r['sellable'] ?>" required>
+                          </label>
+                          <label class="field mid" for="<?= $sid ?>-give-to">To
+                            <select id="<?= $sid ?>-give-to" name="to" required>
+                              <?php foreach ($party as $c): ?><option value="<?= (int)$c['id'] ?>"><?= e($c['name']) ?></option><?php endforeach; ?>
+                            </select>
+                          </label>
+                        </div>
+                        <button class="btn btn-primary" type="submit">Give</button>
+                      </form>
+                    </details>
+                  <?php endif; ?>
                   <?php if ($shared): ?>
                     <details class="inline sell-details">
                       <summary aria-label="Put <?= e($r['name']) ?> in the party stash">To party…</summary>

@@ -154,15 +154,8 @@ function dm_inv_move(int $rowId): void
     if ((int)$to['id'] === (int)$row['character_id']) {
         htmx_fail("{$to['name']} already has it.");
     }
-    $from = character((int)$row['character_id']);
     try {
-        $qty = transaction(function () use ($row, $from, $to) {
-            $qty = take_from_stack('inventory', (int)$row['id'], null);
-            add_to_inventory((int)$to['id'], (int)$row['item_id'], $qty, $row['notes']);
-            log_inventory((int)$from['id'], 'move_out', $row, -$qty, notes: $row['notes'], detail: 'To ' . $to['name']);
-            log_inventory((int)$to['id'], 'move_in', $row, $qty, notes: $row['notes'], detail: 'From ' . $from['name']);
-            return $qty;
-        });
+        $qty = pack_to_pack($row, $to, null);
     } catch (RuntimeException $e) {
         htmx_fail($e->getMessage());
     }
