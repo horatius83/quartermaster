@@ -116,6 +116,7 @@ $routes = [
     ['GET',  '/pack',                      'player_pack'],
     ['POST', '/pack/{id}/sell',            'pack_sell'],
     ['POST', '/pack/{id}/stash',           'pack_to_party'],
+    ['POST', '/pack/{id}/give',            'pack_give'],
     ['POST', '/pack/stash/{id}/take',      'pack_take_from_party'],
     ['POST', '/pack/sales/{id}/withdraw',  'pack_sale_withdraw'],
     ['POST', '/pack/sales/{id}/accept',    'pack_sale_accept'],

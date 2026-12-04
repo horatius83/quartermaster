@@ -245,6 +245,7 @@ function player_pack(): void
         'shared'  => shares_purse(),
         'coin'    => spendable_cp($char),
         'stash'   => shares_purse() ? party_stash_rows() : [],
+        'party'   => other_characters((int)$char['id']),
     ], 'My pack');
 }
 
@@ -267,6 +268,29 @@ function pack_to_party(int $rowId): void
         back_to_pack($e->getMessage(), 'error');
     }
     back_to_pack("Put {$qty} × {$row['name']} in the party stash.");
+}
+
+/** Hand some of a pack stack to another character in the party. Items on offer to sell stay. */
+function pack_give(int $rowId): void
+{
+    $char = require_player();
+    $row = inventory_row($rowId);
+    if (!$row || (int)$row['character_id'] !== (int)$char['id']) {
+        back_to_pack('That item is no longer in your pack.', 'error');
+    }
+    // character() only finds characters in this player's own campaign.
+    $to = character(post_int('to')) ?? back_to_pack('Pick who in your party should have it.', 'error');
+    if ((int)$to['id'] === (int)$char['id']) {
+        back_to_pack('It’s already in your pack.', 'error');
+    }
+    try {
+        $qty = pack_to_pack($row, $to, post_int('quantity', 1), keepOffered: true);
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (RuntimeException $e) {
+        back_to_pack($e->getMessage(), 'error');
+    }
+    back_to_pack("Gave {$qty} × {$row['name']} to {$to['name']}.");
 }
 
 /** Take some of a party stash stack into the pack. */

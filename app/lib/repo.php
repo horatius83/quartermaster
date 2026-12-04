@@ -1240,6 +1240,41 @@ function pack_to_stash(array $row, ?int $qty, bool $keepOffered = false): int
     });
 }
 
+/**
+ * Hand $qty (null = all) of a pack stack (from inventory_row()) to another character in its campaign, logging both
+ * sides, in one transaction. With $keepOffered, items on offer to sell stay in the pack. Returns how many moved.
+ */
+function pack_to_pack(array $row, array $to, ?int $qty, bool $keepOffered = false): int
+{
+    return transaction(function () use ($row, $to, $qty, $keepOffered) {
+        // Both characters, in id order: two handing things to each other at once then take turns rather than
+        // deadlock, and the receiving pack gets one stack of a thing however many hand it over at once.
+        $ids = [(int)$row['character_id'], (int)$to['id']];
+        sort($ids);
+        $here = [];
+        foreach ($ids as $id) {
+            $here[$id] = q_val('SELECT id FROM characters WHERE id = ?' . for_update(), [$id]) !== null;
+        }
+        // Either may have been deleted since the page was drawn; the pack's stack goes with its character.
+        if (!$here[(int)$to['id']]) {
+            throw new RuntimeException("{$to['name']} has left the party.");
+        }
+        $from = q_one('SELECT id, name FROM characters WHERE id = ?', [$row['character_id']])
+            ?? throw new RuntimeException('That item is no longer in the pack.');
+        $most = null;
+        if ($keepOffered) {
+            // Lock the stack before counting its offers, so an offer sent at the same moment can't count the same items.
+            $most = locked_stack_qty('inventory', (int)$row['id'])
+                - (offered_quantities((int)$from['id'])[stack_key((int)$row['item_id'], $row['notes'])] ?? 0);
+        }
+        $moved = take_from_stack('inventory', (int)$row['id'], $qty, $most);
+        add_to_inventory((int)$to['id'], (int)$row['item_id'], $moved, $row['notes']);
+        log_inventory((int)$from['id'], 'move_out', $row, -$moved, notes: $row['notes'], detail: 'To ' . $to['name']);
+        log_inventory((int)$to['id'], 'move_in', $row, $moved, notes: $row['notes'], detail: 'From ' . $from['name']);
+        return $moved;
+    });
+}
+
 /** Give $qty (null = all) of a party stash stack (from party_stash_row()) to a character, logging both sides. Returns how many moved. */
 function stash_to_pack(array $row, array $char, ?int $qty): int
 {

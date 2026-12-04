@@ -3,7 +3,7 @@
 A small web app for running a tabletop RPG's economy. The DM keeps every player's pack and purse, opens shops with their own stock, and approves what players put in their carts.
 
 - **DM:** run several campaigns side by side, each with its own party, stores and history; party dashboard, edit any character's inventory and coin, manage stores, who can shop in them, what each player pays there and which wares each player sees, keep an item catalog per system, approve or decline carts, accept, counter or reject players' offers to sell, answer players' requests, let a campaign's party share one purse and stash, and review the history of every pack and purse.
-- **Players:** browse the shops the DM has opened to them, fill a cart, send it for approval, offer things from their pack for sale, write requests and comments to the DM, share items through the party stash, and see their own pack and its history.
+- **Players:** browse the shops the DM has opened to them, fill a cart, send it for approval, offer things from their pack for sale, give things to each other, write requests and comments to the DM, share items through the party stash, and see their own pack and its history.
 - **Admin:** load each system's SRD gear and magic items into its catalog from the dashboard, add and delete DMs and other logins, and read the account log of every login added or deleted.
 
 Plain PHP (8.1+) and MySQL/MariaDB. No framework and no Composer, so it runs on shared hosting such as Hostinger. [htmx](https://htmx.org) handles the in-page updates (quantity steppers, filters, cart, approvals). htmx and the fonts are served from `public/assets`, so pages load nothing from other sites. Their licences are alongside them, and they need to stay deployed with them.
@@ -45,6 +45,10 @@ Players sell from *My pack*: *Sell…* on a row asks how many and an asking pric
 - **reject** it, with a note the player sees. The items stay in the pack.
 
 A sale only goes through if the pack still holds the items, so a DM who has meanwhile removed or moved them is told to reject the offer instead. Sales are written to the pack history as *Sold*, one entry for the items and one for the coin, like purchases. Sold items leave the game; they don't go onto a shop's shelves. An open offer keeps its item in the catalog; once every offer for an item is settled, deleting the item from the catalog deletes those offers too, and the pack history still shows the sales.
+
+## Giving to another character
+
+Players hand things to each other from *My pack*: *Give…* on a row asks how many and who in the party gets them. They go straight into that character's pack, stacking onto any stack of the same item with the same notes, with no DM approval. Only characters in the player's own campaign are offered, and items on offer to sell stay in the pack until the offer is settled or withdrawn. Each gift is written to both pack histories, as *Handed over* and *Received*, like the DM's *Move to…*.
 
 ## The party purse
 
