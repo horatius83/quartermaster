@@ -6,6 +6,11 @@ Options -Indexes
     # If app/ was uploaded inside the web root by mistake, never serve it.
     RewriteRule ^(app|storage|scripts)(/|$) - [F,L]
 
+    # The app has moved to the Express version, which has the same paths. Only on maxpeckham.com, so a copy
+    # of this app on another domain still runs. Change 302 to 301 once the move is known to work.
+    RewriteCond %{HTTP_HOST} (^|\.)maxpeckham\.com$ [NC]
+    RewriteRule ^(.*)$ https://quartermaster.aardvarkindustries.com/$1 [R=302,L]
+
     # Send everything that isn't a real file to index.php
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
