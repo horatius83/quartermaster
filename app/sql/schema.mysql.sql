@@ -283,4 +283,6 @@ INSERT INTO categories (name, slug, sort_order) VALUES
   ('Adventuring Gear', 'gear', 5),
   ('Tool', 'tool', 6),
   ('Magic Item', 'magic', 7),
-  ('Treasure', 'treasure', 8);
+  ('Treasure', 'treasure', 8),
+  -- Bought in stores like anything else, but paid for and never carried: a room at the inn, a spell cast, a ferry ride.
+  ('Service', 'service', 9);

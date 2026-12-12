@@ -54,11 +54,18 @@ function dm_party_stash_give(): void
         htmx_fail('This campaign doesn’t share a party purse.');
     }
     [$item, $qty, $notes] = posted_give();
-    transaction(function () use ($item, $qty, $notes) {
-        lock_campaign(campaign_id());
-        add_to_party_stash(campaign_id(), (int)$item['id'], $qty, $notes);
-        log_party(campaign_id(), 'give', ['item_id' => $item['id'], 'name' => $item['name']], $qty, notes: $notes);
-    });
+    try {
+        transaction(function () use ($item, $qty, $notes) {
+            lock_campaign(campaign_id());
+            lock_pack_item($item);
+            add_to_party_stash(campaign_id(), (int)$item['id'], $qty, $notes);
+            log_party(campaign_id(), 'give', ['item_id' => $item['id'], 'name' => $item['name']], $qty, notes: $notes);
+        });
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (RuntimeException $e) {
+        htmx_fail($e->getMessage());
+    }
     toast("Put {$qty} × {$item['name']} in the party stash.");
     header('HX-Trigger-After-Swap: ' . json_encode(['qm-reset' => ['form' => '#give-form']]));
     fragment('partials/inventory_body', ['rows' => party_stash_rows(), 'stash' => true, 'filtered' => false, 'shared' => true]);

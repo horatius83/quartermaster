@@ -26,6 +26,10 @@ Coin only changes hands when the DM approves a cart. Approving a cart:
 
 All four steps happen in one transaction.
 
+### Services
+
+Stores can sell services as well as goods: a night at the inn, a spell cast at the temple, a ferry crossing, a smith's sharpening. A service is a catalog item in the *Service* category. Stock it like anything else (pick *Service* as the category in the stock form for a new one), and players add it to their cart, pay their own share of its price and send it for approval as usual. When the DM approves the cart, a service is paid for and recorded in the pack history ("2 × Blade sharpening, Service paid for, At The Rusty Anvil"), but it never goes into the pack, so it weighs nothing and can't be sold, moved or put in the party stash. Whether a cart line is a service is read when the cart is approved, from the item's category then. The DM can't give a service to a pack or the party stash, and a catalog item can only be turned into a service while no pack or party stash holds one.
+
 Before approving, the DM can change a cart line's quantity, or its price to settle a haggle. Each line on *Cart review* has an *at … each* field. A new price there changes what that line costs in this cart only, so the shelf keeps its price for everyone else. The field takes one price (`12 gp`, `1 gp 5 sp`), so "12 gp (was 15 gp)" is refused rather than added up. The line then shows the shelf price it was added at beside it, for the DM and for the player while the cart waits. Clearing the field puts the line back at that price. A haggled price stays when the DM changes the quantity. If the player withdraws the cart and changes a line, that line goes back to its shelf price, since the deal was for the lot the DM saw. The pack history records a haggled purchase with its price and the shelf's ("Bought at The Rusty Anvil, for 12 gp each (shelf price 15 gp)"). A cart keeps the prices it was filled at, so a shelf price changed later doesn't count as a haggle.
 
 *Approve* pays for the cart as the DM's page shows it. If the cart changed since the page was loaded (the player withdrew and changed it, or the DM changed it in another tab), the approval is refused and the card shows the cart as it is now, to check and approve again.
@@ -110,7 +114,7 @@ A new install has no admin at first: `/setup` makes the first DM. Until an admin
 
 ## Pack history
 
-Every change to a pack or purse is written to `inventory_log`: items the DM gives, − / + adjustments, removals, moves between characters (one entry on each side), cart purchases, and purse edits. Changes to a party purse and stash are written there too, with no character (`party` = 1). Each entry records who made it and when. Several clicks in the same direction on the same stack, within five minutes of the first, are folded into one entry; a − after a + starts a new one, so nothing is erased. Entries keep the character's name, so the history stays readable after a character leaves the party.
+Every change to a pack or purse is written to `inventory_log`: items the DM gives, − / + adjustments, removals, moves between characters (one entry on each side), cart purchases, services paid for (which show a count rather than a + or −, since the pack doesn't change), and purse edits. Changes to a party purse and stash are written there too, with no character (`party` = 1). Each entry records who made it and when. Several clicks in the same direction on the same stack, within five minutes of the first, are folded into one entry; a − after a + starts a new one, so nothing is erased. Entries keep the character's name, so the history stays readable after a character leaves the party.
 
 The DM sees it under *Pack history*, for the whole party, the party purse or one character. Players see only their own, under *History*, along with the party purse's while their campaign shares one.
 
@@ -132,8 +136,9 @@ Older databases are brought up to date automatically on the first request after 
 - **011, party purse:** lets a campaign share one purse and a stash of items between its party, and adds the stash's table. Every campaign starts with purses of their own, as before.
 - **012, haggled prices:** lets the DM change a cart line's price for that cart alone, keeping the shelf price beside it. Existing carts keep their prices, with nothing marked as haggled.
 - **013, store bias:** lets a store charge each character their own share of its prices, and show a shelf line to only some characters. Everything starts at 100% and seen by everyone, as before. It also fixes *Who can shop here* with nobody ticked, which used to leave a store open to everyone; stores with some players ticked keep their list.
+- **014, services:** adds the *Service* category, for services stores sell that are paid for but never carried. Safe to run again.
 
-If your database user can't change tables, import the missing files yourself through phpMyAdmin, in order. Import 002, 003, 004, 006, 007, 009, 011, 012 and 013 only once each: unlike 001, 005, 008 and 010, a second import stops at the first column that already exists. (When the app runs it, it skips the changes that are already there.)
+If your database user can't change tables, import the missing files yourself through phpMyAdmin, in order. Import 002, 003, 004, 006, 007, 009, 011, 012 and 013 only once each: unlike 001, 005, 008, 010 and 014, a second import stops at the first column that already exists. (When the app runs it, it skips the changes that are already there.)
 
 Before this version, saving a shelf line or catalog row priced at 1,000 gp or more could store it with its thousands dropped ("1,500 gp" saved as 500 gp), because the price field shows commas and they weren't read. Prices are read correctly now, but ones saved wrong before stay wrong. `php scripts/check-grouped-prices.php` lists shelf lines and SRD catalog items whose price is exactly what that would have left, and changes nothing; fix any it finds on the *Stores* or *Catalog* page.
 

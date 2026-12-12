@@ -241,7 +241,13 @@ function dm_stock_add(int $storeId): void
     if ($priceText !== '' && $price === null) {
         htmx_fail('Write prices like “15 gp”, “5 sp” or “1 gp 5 sp”.');
     }
-    $item = find_or_create_item($name, post_int('category_id'), post_float('weight'), $price ?? 0);
+    // Category only applies to a new item, so a catalog item can't quietly be stocked as a service it isn't.
+    $known = item_by_name($name, campaign_ruleset());
+    if ($known && is_service_category(post_int('category_id')) && !is_service_category((int)$known['category_id'])) {
+        $category = category_by_id((int)$known['category_id'])['name'] ?? 'another category';
+        htmx_fail("{$known['name']} is in the catalog as {$category}, not a service. Change its category on the Catalog page to sell it as one.");
+    }
+    $item = $known ?? find_or_create_item($name, post_int('category_id'), post_float('weight'), $price ?? 0);
     $price ??= (int)$item['price_cp'];
     $qtyText = post_str('quantity', 10);
     $qty = ($qtyText === '' || $qtyText === '∞') ? null : max(0, (int)$qtyText);

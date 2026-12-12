@@ -190,19 +190,35 @@ function dm_catalog_update(int $id): void
         htmx_fail('Write prices like “15 gp”, “5 sp” or “1 gp 5 sp”.');
     }
     $catId = category_by_id(post_int('category_id')) ? post_int('category_id') : (int)$item['category_id'];
+    $toService = $catId !== (int)$item['category_id'] && is_service_category($catId);
     $description = post_str('description', 1000);
     // A row without the field (a tab opened before tags existed, say) leaves them alone.
     $tags = isset($_POST['tags']) ? posted_tags() : $item['tags'];
     $tagsChanged = $tags !== $item['tags'];
-    transaction(function () use ($id, $name, $catId, $price, $description, $tags, $tagsChanged) {
-        q(
-            'UPDATE items SET name = ?, category_id = ?, weight = ?, price_cp = ?, description = ? WHERE id = ?',
-            [$name, $catId, max(0, post_float('weight')), $price, $description === '' ? null : $description, $id]
-        );
-        if ($tagsChanged) {
-            set_item_tags($id, $tags);
-        }
-    });
+    try {
+        transaction(function () use ($id, $item, $toService, $name, $catId, $price, $description, $tags, $tagsChanged) {
+            if ($toService) {
+                // Lock the item first, as lock_pack_item() does, so a give under way finishes before this looks, and
+                // read the holdings with locks too, so they're the latest rather than this transaction's snapshot.
+                q('SELECT id FROM items WHERE id = ?' . for_update(), [$id]);
+                if (q_val('SELECT 1 FROM inventory WHERE item_id = ? LIMIT 1' . for_update(), [$id])
+                    || q_val('SELECT 1 FROM party_items WHERE item_id = ? LIMIT 1' . for_update(), [$id])) {
+                    throw new RuntimeException("{$item['name']} is in a pack or a party stash, so it can’t become a service.");
+                }
+            }
+            q(
+                'UPDATE items SET name = ?, category_id = ?, weight = ?, price_cp = ?, description = ? WHERE id = ?',
+                [$name, $catId, max(0, post_float('weight')), $price, $description === '' ? null : $description, $id]
+            );
+            if ($tagsChanged) {
+                set_item_tags($id, $tags);
+            }
+        });
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (RuntimeException $e) {
+        htmx_fail($e->getMessage());
+    }
     if ($tagsChanged) {
         refresh_tag_filter();
     }
@@ -250,6 +266,9 @@ function suggest_browse_max(): int
  * Options for the item-name suggestion list on the give / stock forms (views/partials/item_suggest.php).
  * ?item=… searches every category for a name containing the text (the first 12, A–Z).
  * ?browse=1&category_id=… lists that category A–Z instead, for the ▾ button, suggest_browse_max() at a time from &offset=….
+ * An X-QM-Pack-Only: 1 header (the give form's search) leaves out services, which can't go in a pack. A header rather
+ * than a query value, so the search URL stays ?item=… alone. Its ▾ never asks for services: the give form's Category
+ * has no Service to browse.
  */
 function dm_catalog_suggest(): void
 {
@@ -276,9 +295,13 @@ function dm_catalog_suggest(): void
         }
     } else {
         $search = get_str('item', 150);
+        $packOnly = ($_SERVER['HTTP_X_QM_PACK_ONLY'] ?? '') === '1' ? ' AND cat.slug <> ?' : '';
         $rows = $search === ''
             ? []
-            : q_all($select . " WHERE i.name LIKE ? ESCAPE '!' AND i.ruleset = ? ORDER BY i.name LIMIT 12", [like_contains($search), campaign_ruleset()]);
+            : q_all(
+                $select . " WHERE i.name LIKE ? ESCAPE '!' AND i.ruleset = ?{$packOnly} ORDER BY i.name LIMIT 12",
+                [like_contains($search), campaign_ruleset(), ...($packOnly ? [SERVICE_SLUG] : [])]
+            );
         $more = false;
     }
     foreach ($rows as $r) {

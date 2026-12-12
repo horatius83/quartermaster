@@ -39,6 +39,7 @@ function dm_inventory(int $characterId): void
 
 /**
  * The item, quantity and notes posted on a give form (partials/give_form), finding the item in the catalog or adding it.
+ * Services are refused, since they never go in a pack or the party stash.
  * @return array{0: array, 1: int, 2: string}
  */
 function posted_give(): array
@@ -47,7 +48,11 @@ function posted_give(): array
     if ($name === '') {
         htmx_fail('Type the name of the item to give.');
     }
-    $item = find_or_create_item($name, post_int('category_id'), post_float('weight'), parse_price(post_str('price', 40)) ?? 0);
+    $known = item_by_name($name, campaign_ruleset());
+    if (is_service_category((int)($known['category_id'] ?? post_int('category_id')))) {
+        htmx_fail(($known['name'] ?? $name) . ' is a service, so it can’t go in a pack. Stock it in a store instead.');
+    }
+    $item = $known ?? find_or_create_item($name, post_int('category_id'), post_float('weight'), parse_price(post_str('price', 40)) ?? 0);
     return [$item, max(1, post_int('quantity', 1)), post_str('notes', 255)];
 }
 
@@ -56,10 +61,17 @@ function dm_inventory_give(int $characterId): void
     require_dm();
     $char = character($characterId) ?? abort(404, 'No such character.');
     [$item, $qty, $notes] = posted_give();
-    transaction(function () use ($characterId, $item, $qty, $notes) {
-        add_to_inventory($characterId, (int)$item['id'], $qty, $notes);
-        log_inventory($characterId, 'give', ['item_id' => $item['id'], 'name' => $item['name']], $qty, notes: $notes);
-    });
+    try {
+        transaction(function () use ($characterId, $item, $qty, $notes) {
+            lock_pack_item($item);
+            add_to_inventory($characterId, (int)$item['id'], $qty, $notes);
+            log_inventory($characterId, 'give', ['item_id' => $item['id'], 'name' => $item['name']], $qty, notes: $notes);
+        });
+    } catch (PDOException $e) {
+        throw $e;
+    } catch (RuntimeException $e) {
+        htmx_fail($e->getMessage());
+    }
 
     toast("Gave {$qty} × {$item['name']} to {$char['name']}.");
     header('HX-Trigger-After-Swap: ' . json_encode(['qm-reset' => ['form' => '#give-form']]));

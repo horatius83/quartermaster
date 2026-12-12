@@ -54,7 +54,11 @@ const UPGRADES = [
     '011-party-purse'   => 'SELECT 1 FROM party_items LIMIT 1',
     '012-haggled-prices' => 'SELECT list_price_cp FROM cart_items LIMIT 1',
     '013-store-bias'    => 'SELECT 1 FROM store_prices LIMIT 1',
+    '014-services'      => "SELECT 1 FROM categories WHERE slug = 'service'",
 ];
+
+/** Upgrades that add rows, not tables or columns: their probe has to find a row, since it runs either way. */
+const ROW_UPGRADES = ['014-services'];
 
 /**
  * Bring a database created by an older version up to date by running the upgrades it is missing.
@@ -66,7 +70,8 @@ const UPGRADES = [
  */
 function apply_upgrades(PDO $pdo): void
 {
-    if (upgrade_applied($pdo, UPGRADES[array_key_last(UPGRADES)])) {
+    $last = array_key_last(UPGRADES);
+    if (upgrade_applied($pdo, UPGRADES[$last], in_array($last, ROW_UPGRADES, true))) {
         return;
     }
     $mysql = db_driver() === 'mysql';
@@ -78,7 +83,7 @@ function apply_upgrades(PDO $pdo): void
             $pdo->beginTransaction();
         }
         foreach (UPGRADES as $name => $probe) {
-            if (upgrade_applied($pdo, $probe)) {
+            if (upgrade_applied($pdo, $probe, in_array($name, ROW_UPGRADES, true))) {
                 continue; // includes upgrades another request finished while we waited for the lock
             }
             $sql = preg_replace('/^\s*--.*$/m', '', file_get_contents(APP_DIR . "/sql/upgrade-{$name}." . db_driver() . '.sql'));
@@ -126,11 +131,12 @@ function already_applied(PDOException $e): bool
     return str_contains($e->getMessage(), 'duplicate column name'); // SQLite
 }
 
-function upgrade_applied(PDO $pdo, string $probe): bool
+/** Whether an upgrade's probe runs, and with $needsRow, finds a row. */
+function upgrade_applied(PDO $pdo, string $probe, bool $needsRow = false): bool
 {
     try {
-        $pdo->query($probe);
-        return true;
+        $found = $pdo->query($probe)->fetchColumn();
+        return !$needsRow || $found !== false;
     } catch (PDOException) {
         return false;
     }

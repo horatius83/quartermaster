@@ -43,7 +43,7 @@ $filtered = function (string $cat, array $tags) use ($base): string {
         <div class="item-tags"><?php foreach ($w['tags'] as $tag): ?><span class="item-tag"><?= e($tag) ?></span><?php endforeach; ?></div>
         <?php endif; ?>
         <div class="row-between muted small">
-          <span><?= e(fmt_weight($w['weight'])) ?></span>
+          <span><?= $w['category_slug'] === SERVICE_SLUG ? 'Service' : e(fmt_weight($w['weight'])) ?></span>
           <span><?= $w['quantity'] === null ? 'Plenty' : ($soldOut ? 'Sold out' : (int)$w['quantity'] . ' left') ?></span>
         </div>
         <div class="ware-foot">
