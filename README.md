@@ -1,5 +1,10 @@
 # Quartermaster
 
+**This repo will no longer be maintained**
+
+Please see [Quartermaster JS](https://github.com/horatius83/quartermaster-js) for latest updates. 
+
+
 A small web app for running a tabletop RPG's economy. The DM keeps every player's pack and purse, opens shops with their own stock, and approves what players put in their carts.
 
 - **DM:** run several campaigns side by side, each with its own party, stores and history; party dashboard, edit any character's inventory and coin, manage stores, who can shop in them, what each player pays there and which wares each player sees, keep an item catalog per system, approve or decline carts, accept, counter or reject players' offers to sell, answer players' requests, let a campaign's party share one purse and stash, and review the history of every pack and purse.
